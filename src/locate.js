@@ -23,16 +23,20 @@ function read(text) {
 // a node that is an alias, or a mapping with a merge key (<<), can hold keys this reader doesn't see
 const merges = (node) => isAlias(node) || (isMap(node) && node.items.some((p) => isScalar(p.key) && p.key.value === "<<"))
 
+// unquoted words that manifests, read as kubectl reads them (YAML 1.1), take as true or false, and this reader
+// (YAML 1.2) takes as text
+const BOOL_11 = /^(y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$/
+
 // the value of a key as the engine reads it: the last of two equal keys wins (kubectl keeps the last), and a value
-// that a merge or an alias could supply is unsure
-function value(node, key) {
+// that a merge or an alias could supply, or that YAML 1.1 reads differently when yaml11 is set, is unsure
+function value(node, key, yaml11 = false) {
   if (!isMap(node)) return undefined
   if (merges(node)) return UNSURE
   let found
   for (const p of node.items) if (isScalar(p.key) && p.key.value === key) found = p.value
   if (found === undefined || found === null) return undefined
   if (isAlias(found)) return UNSURE
-  if (isScalar(found)) return found.value
+  if (isScalar(found)) return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_11.test(found.value) ? UNSURE : found.value
   return found
 }
 
@@ -79,7 +83,8 @@ export function workflowLines(text) {
       if (merges(st)) { out.spoil(`${job}, step `); return }
       const name = value(st, "name")
       const id = value(st, "id")
-      if (name === UNSURE || id === UNSURE) { out.spoil(`${job}, step `); return }
+      // a name or id that is a list or a mapping is written out by the engine in a way this reader can't match
+      if (name === UNSURE || id === UNSURE || isMap(name) || isSeq(name) || isMap(id) || isSeq(id)) { out.spoil(`${job}, step `); return }
       const shown = (name !== undefined && !isMap(name) && !isSeq(name) ? name : null) || (id !== undefined && !isMap(id) && !isSeq(id) ? id : null) || i + 1
       out.put(`${job}, step ${shown}`, r.line(st))
     })
@@ -98,7 +103,10 @@ export function manifestLines(text) {
     const c = doc.contents
     if (c === null || (isScalar(c) && (c.value === null || c.value === undefined))) continue
     if (merges(c)) { out.spoil("*"); continue }
-    const items = isMap(c) && value(c, "kind") === "List" ? value(c, "items") : null
+    const kind = isMap(c) ? value(c, "kind", true) : undefined
+    const items = kind === "List" ? value(c, "items") : null
+    // a List whose items an alias gives can't be counted the way the engine counts them
+    if (kind === UNSURE || items === UNSURE) { out.spoil("*"); continue }
     if (isSeq(items)) nodes.push(...items.items)
     else nodes.push(c)
   }
@@ -106,10 +114,10 @@ export function manifestLines(text) {
     if (isAlias(node) || merges(node)) { out.spoil("*"); return }
     let name = `Document ${i + 1}`
     if (isMap(node)) {
-      const kind = value(node, "kind")
+      const kind = value(node, "kind", true)
       const meta = value(node, "metadata")
       if (kind === UNSURE || meta === UNSURE || merges(meta)) { out.spoil("*"); return }
-      const n = isMap(meta) ? value(meta, "name") : undefined
+      const n = isMap(meta) ? value(meta, "name", true) : undefined
       if (n === UNSURE) { out.spoil("*"); return }
       name = `${kind || "?"}${n ? ` ${n}` : ""}`
     }

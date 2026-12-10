@@ -56,7 +56,7 @@ The job needs only `contents: read`. The action reads the checked-out files, wri
 | `fail-on` | `high` | The lowest level that fails the step: `error`, `high`, `warn` (or `warning`), `info` or `never`. |
 | `annotations` | `true` | Whether to annotate findings on the files. The job summary lists every finding either way. |
 
-Patterns match paths from the workspace folder (`GITHUB_WORKSPACE`). If `actions/checkout` puts the repository in a subfolder with `path:`, start the patterns with that folder. `*` and `**` don't match files or folders whose names start with a dot, so name `.github` in full. On Windows runners, matching ignores case. `.git` and `node_modules` are never read, and symbolic links aren't followed. A warning in the log and the summary says so when a pattern matches no file, or when there is nothing to check.
+Patterns match paths from the workspace folder (`GITHUB_WORKSPACE`). If `actions/checkout` puts the repository in a subfolder with `path:`, start the patterns with that folder. `*` and `**` don't match files or folders whose names start with a dot, so name `.github` in full. On Windows and macOS runners, matching ignores case. `.git` and `node_modules` are never read, and symbolic links aren't followed. A warning in the log and the summary says so when a pattern matches no file, or when there is nothing to check.
 
 ## Levels
 
@@ -75,7 +75,7 @@ Annotations are written most serious first, and the job summary lists every find
 
 ## Helm charts and kustomize
 
-A Helm chart's templates and its own files (`Chart.yaml`, `values*.yaml`, and test values under `ci/`) aren't Kubernetes YAML until the chart is rendered, so they are left out. A kustomization the patterns match is left out the same way, with the patches, generator files, configurations and other inputs it lists, and the resources it lists are checked as they are.
+A Helm chart's templates and its own files (`Chart.yaml`, `values*.yaml`, and test values under `ci/`) aren't Kubernetes YAML until the chart is rendered, so they are left out. A kustomization the patterns match is left out the same way, with the patches, generator files, configurations, Helm values files and other inputs it lists, and the resources it lists are checked as they are. A kustomization file named `Kustomization`, with no extension, needs a pattern of its own, such as `k8s/**/Kustomization`.
 
 Each chart and each kustomization gets one note in the summary that names every file it left out. A pull request that adds a `Chart.yaml` or a kustomization to leave a file out shows up there.
 

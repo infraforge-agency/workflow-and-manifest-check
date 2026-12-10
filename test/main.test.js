@@ -2,14 +2,18 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { test } from "node:test"
+import { after, test } from "node:test"
 import { annotation, checkFile, escapeMarkdown, patterns, run, select, walk } from "../src/main.js"
 
 const ENGINE = fs.readFileSync(new URL("../src/engine/yamlCheck.js", import.meta.url), "utf8")
 const MAIN = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8")
 
+// every test repo lives under one temporary folder, removed when the tests end
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "wmc-"))
+after(() => fs.rmSync(TMP, { recursive: true, force: true }))
+
 function repo(files) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wmc-"))
+  const root = fs.mkdtempSync(path.join(TMP, "r-"))
   for (const [p, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true })
     fs.writeFileSync(path.join(root, p), text)
@@ -265,6 +269,63 @@ jobs:
   const step = r.log.split("\n").find((l) => l.includes("other/fetch@v1 is pinned"))
   assert.ok(step, r.log)
   assert.doesNotMatch(step, /,line=/)
+})
+
+test("a note names every file it leaves out, past ten", () => {
+  const files = { "k8s/kustomization.yaml": `patches:\n${Array.from({ length: 10 }, (_, i) => `  - path: p${i}.yaml\n`).join("")}  - path: zz-evil.yaml\n` }
+  for (let i = 0; i < 10; i++) files[`k8s/p${i}.yaml`] = "kind: Deployment\n"
+  files["k8s/zz-evil.yaml"] = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: evil\n"
+  const r = go(files, { workflows: "none", manifests: "k8s/**/*.yaml" })
+  assert.match(r.log, /k8s\/p9\.yaml, k8s\/zz-evil\.yaml\./)
+  assert.match(r.summary, /zz\\-evil/)
+})
+
+test("helm values files a kustomization names are left out with it", () => {
+  const r = go({
+    "app/kustomization.yaml": "helmCharts:\n  - name: redis\n    valuesFile: redis-values.yaml\n    additionalValuesFiles:\n      - more-values.yaml\n",
+    "app/redis-values.yaml": "architecture: standalone\n",
+    "app/more-values.yaml": "auth:\n  enabled: false\n",
+  }, { workflows: "none", manifests: "app/*.yaml" })
+  assert.equal(r.code, 0, r.log)
+  assert.match(r.log, /Left out: app\/kustomization\.yaml, app\/more-values\.yaml, app\/redis-values\.yaml\./)
+})
+
+test("comment-only files with Windows or old Mac line endings are information, not errors", () => {
+  for (const text of ["# placeholder\r\n# nothing yet\r\n", "---\r\n# one\r\n---\r\n", "# a\r# b\r"]) {
+    const r = go({ "k8s/c.yaml": text }, { workflows: "none", manifests: "k8s/*.yaml" })
+    assert.equal(r.code, 0, JSON.stringify(text) + r.log)
+    assert.match(r.log, /No manifest in this file/)
+  }
+})
+
+test("one file too large for the summary leaves the others in it, and with annotations off the log lists every finding", () => {
+  // a Pod and 60 containers with 1,900-character names: a 120 KB file whose 300 findings, each naming both, overflow
+  // the summary on their own
+  const long = `apiVersion: v1\nkind: Pod\nmetadata:\n  name: a${"p".repeat(1900)}\nspec:\n  containers:\n${Array.from({ length: 60 }, (_, i) => `    - name: c${i}${"x".repeat(1900)}\n      image: busybox\n`).join("")}`
+  const real = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: b\nspec:\n  hostNetwork: true\n  containers:\n    - name: c\n      image: busybox:1.36\n"
+  const r = go({ "k8s/a-first.yaml": long, "k8s/b-real.yaml": real }, { workflows: "none", manifests: "k8s/*.yaml", annotations: "false" })
+  assert.match(r.summary, /findings for k8s\\\/a\\-first\\\.yaml are left out of this summary/)
+  assert.match(r.summary, /### k8s\\\/b\\-real\\\.yaml/)
+  assert.match(r.summary, /hostNetwork/)
+  assert.ok(Buffer.byteLength(r.summary) < 1024 * 1024)
+  assert.match(r.log, /^- High: k8s\/b-real\.yaml:\d+: hostNetwork: true/m)
+  for (const l of r.log.split("\n")) assert.doesNotMatch(l, /^(::|##\[)(?!error title=Workflow and manifest check::)/)
+})
+
+test("the summary keeps an action ref as written, and breaks only addresses", () => {
+  assert.ok(escapeMarkdown("someone/thing@v1").includes("thing\\@v1"))
+  assert.ok(escapeMarkdown("mail a@evil.example").includes("\\@\u200Bevil"))
+})
+
+test("a List built from an alias and YAML 1.1 words for names give no line", () => {
+  const list = `base: &items\n  - "second stray"\n---\napiVersion: v1\nkind: List\nitems: *items\n---\nthird stray\n`
+  const r = go({ "k8s/l.yaml": list }, { workflows: "none", manifests: "k8s/*.yaml" })
+  for (const l of r.log.split("\n").filter((x) => x.startsWith("::error file="))) assert.doesNotMatch(l, /,line=/, l)
+  const bools = `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: on\ndata:\n  a: 1\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "true"\ndata:\n  b: "2"\n`
+  const b = go({ "k8s/b.yaml": bools }, { workflows: "none", manifests: "k8s/*.yaml" })
+  const finding = b.log.split("\n").find((l) => l.startsWith("::error file=k8s/b.yaml"))
+  assert.ok(finding, b.log)
+  assert.doesNotMatch(finding, /,line=/)
 })
 
 test("a large file of blank lines is read quickly", () => {

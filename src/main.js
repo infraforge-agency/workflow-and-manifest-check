@@ -19,6 +19,9 @@ const REWORD = [
 ]
 const MAX_BYTES = 2_000_000
 const SUMMARY_BYTES = 900_000
+// one place, title or text in the summary is cut at this many characters, so one long name can't crowd out the rest
+const CLIP = 2000
+const clip = (s) => (s.length > CLIP ? `${s.slice(0, CLIP)} (cut)` : s)
 const NOWHERE = new Set(["Workflow", "Manifests", "?"])
 
 export const reword = (s) => REWORD.reduce((t, [a, b]) => t.split(a).join(b), String(s))
@@ -32,7 +35,7 @@ export const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(
 // every ASCII punctuation mark is escaped, and a zero-width space keeps addresses from turning into links
 export const escapeMarkdown = (s) => String(s)
   .replace(/\r\n|\r|\n|\u2028|\u2029/g, " ")
-  .replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@/g, "@\u200B")
+  .replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@(?=[A-Za-z0-9-]+\.[A-Za-z])/g, "@\u200B")
   .replace(/[!-/:-@[-`{-~]/g, (c) => (c === "&" || c === "<" || c === ">" ? c : `\\${c}`))
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
@@ -104,7 +107,7 @@ export function chartOf(root, file) {
 const KUSTOMIZATION = /(^|\/)(kustomization\.ya?ml|Kustomization)$/
 // the files a kustomization takes as input that are less than whole objects: the kustomization itself (its
 // apiVersion and kind are optional), the patches it lists (a patch holds only what it changes), and its generators'
-// files, configurations, replacements, transformers, validators, CRDs and OpenAPI schema
+// files, configurations, replacements, transformers, validators, CRDs, OpenAPI schema and Helm values files
 export function kustomizeInputs(doc) {
   const paths = []
   const str = (v) => typeof v === "string" && v && !v.includes("\n")
@@ -121,6 +124,10 @@ export function kustomizeInputs(doc) {
     if (str(g?.env)) paths.push(g.env)
   }
   if (doc.openapi && str(doc.openapi.path)) paths.push(doc.openapi.path)
+  for (const h of list(doc.helmCharts)) {
+    if (str(h?.valuesFile)) paths.push(h.valuesFile)
+    for (const f of list(h?.additionalValuesFiles)) if (str(f)) paths.push(f)
+  }
   return paths
 }
 
@@ -149,7 +156,7 @@ export function kustomizeOwners(root, matched) {
 
 // a file is empty if every line is blank, a comment or a document marker; tested line by line, so a large file
 // can't make the test slow
-const isEmpty = (text) => text.split("\n").every((l) => /^[ \t\r]*(#.*|---[ \t\r]*|\.\.\.[ \t\r]*)?$/.test(l))
+const isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#.*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l))
 
 export function checkFile(root, entry, kind) {
   try {
@@ -198,21 +205,23 @@ export function summary(results, counts, failOn, failing, notes = []) {
     if (!findings.length) continue
     let block = `### ${escapeMarkdown(file)} (${kind})\n\n`
     for (const f of findings) {
-      const at = [place(f) ? escapeMarkdown(place(f)) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
-      block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${escapeMarkdown(f.title)}**. ${escapeMarkdown(f.text)}\n`
+      const at = [place(f) ? clip(escapeMarkdown(place(f))) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
+      block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${clip(escapeMarkdown(f.title))}**. ${clip(escapeMarkdown(f.text))}\n`
     }
     block += "\n"
+    // a file whose findings don't fit is named and left out, and the files after it still get theirs
     if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
-      out += "The rest of the findings are left out of this summary, which has a size limit. The annotations and the step's log list them.\n"
-      break
+      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. The step's log lists them.\n`
+      if (Buffer.byteLength(out) + Buffer.byteLength(line) <= SUMMARY_BYTES + 50_000) out += line
+      continue
     }
     out += block
   }
   return out
 }
 
-// the names of the files a note leaves out, the first ten in full
-const named = (names) => (names.length <= 10 ? names.join(", ") : `${names.slice(0, 10).join(", ")} and ${names.length - 10} more`)
+// the names of every file a note leaves out, so none can be left out unseen
+const named = (names) => names.join(", ")
 
 export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd()
@@ -231,7 +240,7 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
     write(`::warning title=${escapeProperty(title)}::${escapeData(text)}\n`)
     notes.push(`${title}: ${text}`)
   }
-  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "The workflows input is none and the manifests input is empty, so no file was checked.")
+  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "Neither the workflows input nor the manifests input names any files, so no file was checked.")
   const all = globs.workflow.length || globs.manifest.length ? walk(root) : []
   const results = []
   for (const kind of ["workflow", "manifest"]) {
@@ -264,11 +273,10 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]))
   for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0)
-  if (annotate) {
-    // the most serious first, in case GitHub shows only some of them
-    const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level))
-    for (const [file, f] of flat) write(annotation(file, f) + "\n")
-  }
+  // the most serious first, in case GitHub shows only some of them. With annotations off, each finding is still a
+  // line of the log, starting with "- " so that no file text can open a line the runner reads as a command
+  const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level))
+  for (const [file, f] of flat) write(annotate ? annotation(file, f) + "\n" : `- ${LABEL[f.level]}: ${escapeData(file)}${f.line ? `:${f.line}` : ""}: ${escapeData(f.title)}${place(f) ? ` (${escapeData(place(f))})` : ""}. ${escapeData(f.text)}\n`)
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes))
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}\nerrors=${counts.error}\nhigh=${counts.high}\nwarnings=${counts.warn}\ninfo=${counts.info}\nfailing=${failing}\n`)
   const checked = results.filter((r) => !r.skipped).length

@@ -10025,9 +10025,9 @@ function requireDumper() {
   }
   function blockHeader(string, indentPerLevel) {
     const indentIndicator = needIndentIndicator(string) ? String(indentPerLevel) : "";
-    const clip = string[string.length - 1] === "\n";
-    const keep = clip && (string[string.length - 2] === "\n" || string === "\n");
-    const chomp = keep ? "+" : clip ? "" : "-";
+    const clip2 = string[string.length - 1] === "\n";
+    const keep = clip2 && (string[string.length - 2] === "\n" || string === "\n");
+    const chomp = keep ? "+" : clip2 ? "" : "-";
     return indentIndicator + chomp + "\n";
   }
   function dropEndingNewline(string) {
@@ -11647,14 +11647,15 @@ function read(text) {
   return { docs, line };
 }
 var merges = (node) => (0, import_yaml.isAlias)(node) || (0, import_yaml.isMap)(node) && node.items.some((p) => (0, import_yaml.isScalar)(p.key) && p.key.value === "<<");
-function value(node, key) {
+var BOOL_112 = /^(y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$/;
+function value(node, key, yaml11 = false) {
   if (!(0, import_yaml.isMap)(node)) return void 0;
   if (merges(node)) return UNSURE;
   let found;
   for (const p of node.items) if ((0, import_yaml.isScalar)(p.key) && p.key.value === key) found = p.value;
   if (found === void 0 || found === null) return void 0;
   if ((0, import_yaml.isAlias)(found)) return UNSURE;
-  if ((0, import_yaml.isScalar)(found)) return found.value;
+  if ((0, import_yaml.isScalar)(found)) return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_112.test(found.value) ? UNSURE : found.value;
   return found;
 }
 function placer() {
@@ -11703,7 +11704,7 @@ function workflowLines(text) {
       }
       const name = value(st, "name");
       const id = value(st, "id");
-      if (name === UNSURE || id === UNSURE) {
+      if (name === UNSURE || id === UNSURE || (0, import_yaml.isMap)(name) || (0, import_yaml.isSeq)(name) || (0, import_yaml.isMap)(id) || (0, import_yaml.isSeq)(id)) {
         out.spoil(`${job}, step `);
         return;
       }
@@ -11725,7 +11726,12 @@ function manifestLines(text) {
       out.spoil("*");
       continue;
     }
-    const items = (0, import_yaml.isMap)(c) && value(c, "kind") === "List" ? value(c, "items") : null;
+    const kind = (0, import_yaml.isMap)(c) ? value(c, "kind", true) : void 0;
+    const items = kind === "List" ? value(c, "items") : null;
+    if (kind === UNSURE || items === UNSURE) {
+      out.spoil("*");
+      continue;
+    }
     if ((0, import_yaml.isSeq)(items)) nodes.push(...items.items);
     else nodes.push(c);
   }
@@ -11736,13 +11742,13 @@ function manifestLines(text) {
     }
     let name = `Document ${i + 1}`;
     if ((0, import_yaml.isMap)(node)) {
-      const kind = value(node, "kind");
+      const kind = value(node, "kind", true);
       const meta = value(node, "metadata");
       if (kind === UNSURE || meta === UNSURE || merges(meta)) {
         out.spoil("*");
         return;
       }
-      const n = (0, import_yaml.isMap)(meta) ? value(meta, "name") : void 0;
+      const n = (0, import_yaml.isMap)(meta) ? value(meta, "name", true) : void 0;
       if (n === UNSURE) {
         out.spoil("*");
         return;
@@ -11767,12 +11773,14 @@ var REWORD = [
 ];
 var MAX_BYTES = 2e6;
 var SUMMARY_BYTES = 9e5;
+var CLIP = 2e3;
+var clip = (s) => s.length > CLIP ? `${s.slice(0, CLIP)} (cut)` : s;
 var NOWHERE = /* @__PURE__ */ new Set(["Workflow", "Manifests", "?"]);
 var reword = (s) => REWORD.reduce((t, [a, b]) => t.split(a).join(b), String(s));
 var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 var escapeData = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 var escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
-var escapeMarkdown = (s) => String(s).replace(/\r\n|\r|\n|\u2028|\u2029/g, " ").replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@/g, "@\u200B").replace(/[!-/:-@[-`{-~]/g, (c) => c === "&" || c === "<" || c === ">" ? c : `\\${c}`).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+var escapeMarkdown = (s) => String(s).replace(/\r\n|\r|\n|\u2028|\u2029/g, " ").replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@(?=[A-Za-z0-9-]+\.[A-Za-z])/g, "@\u200B").replace(/[!-/:-@[-`{-~]/g, (c) => c === "&" || c === "<" || c === ">" ? c : `\\${c}`).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 function input(name, env = process.env) {
   return (env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] ?? "").trim();
 }
@@ -11843,6 +11851,10 @@ function kustomizeInputs(doc) {
     if (str2(g?.env)) paths.push(g.env);
   }
   if (doc.openapi && str2(doc.openapi.path)) paths.push(doc.openapi.path);
+  for (const h of list2(doc.helmCharts)) {
+    if (str2(h?.valuesFile)) paths.push(h.valuesFile);
+    for (const f of list2(h?.additionalValuesFiles)) if (str2(f)) paths.push(f);
+  }
   return paths;
 }
 function kustomizeOwners(root, matched) {
@@ -11866,7 +11878,7 @@ function kustomizeOwners(root, matched) {
   }
   return owner;
 }
-var isEmpty = (text) => text.split("\n").every((l) => /^[ \t\r]*(#.*|---[ \t\r]*|\.\.\.[ \t\r]*)?$/.test(l));
+var isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#.*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l));
 function checkFile(root, entry, kind) {
   try {
     if (entry.odd) return [{ level: "error", title: "Couldn't read this file", text: "Its name isn't valid UTF-8, so it can't be read or annotated under its own name. Rename it." }];
@@ -11917,20 +11929,22 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
 
 `;
     for (const f of findings) {
-      const at = [place(f) ? escapeMarkdown(place(f)) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ");
-      block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${escapeMarkdown(f.title)}**. ${escapeMarkdown(f.text)}
+      const at = [place(f) ? clip(escapeMarkdown(place(f))) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ");
+      block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${clip(escapeMarkdown(f.title))}**. ${clip(escapeMarkdown(f.text))}
 `;
     }
     block += "\n";
     if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
-      out += "The rest of the findings are left out of this summary, which has a size limit. The annotations and the step's log list them.\n";
-      break;
+      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. The step's log lists them.
+`;
+      if (Buffer.byteLength(out) + Buffer.byteLength(line) <= SUMMARY_BYTES + 5e4) out += line;
+      continue;
     }
     out += block;
   }
   return out;
 }
-var named = (names) => names.length <= 10 ? names.join(", ") : `${names.slice(0, 10).join(", ")} and ${names.length - 10} more`;
+var named = (names) => names.join(", ");
 function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd();
   let failOn = (input("fail-on", env) || "high").toLowerCase();
@@ -11949,7 +11963,7 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
 `);
     notes.push(`${title}: ${text}`);
   };
-  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "The workflows input is none and the manifests input is empty, so no file was checked.");
+  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "Neither the workflows input nor the manifests input names any files, so no file was checked.");
   const all = globs.workflow.length || globs.manifest.length ? walk(root) : [];
   const results = [];
   for (const kind of ["workflow", "manifest"]) {
@@ -11979,10 +11993,9 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]));
   for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++;
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0);
-  if (annotate) {
-    const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
-    for (const [file, f] of flat) write(annotation(file, f) + "\n");
-  }
+  const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
+  for (const [file, f] of flat) write(annotate ? annotation(file, f) + "\n" : `- ${LABEL[f.level]}: ${escapeData(file)}${f.line ? `:${f.line}` : ""}: ${escapeData(f.title)}${place(f) ? ` (${escapeData(place(f))})` : ""}. ${escapeData(f.text)}
+`);
   if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes));
   if (env.GITHUB_OUTPUT) import_node_fs.default.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}
 errors=${counts.error}
