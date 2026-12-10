@@ -156,7 +156,7 @@ export function kustomizeOwners(root, matched) {
 
 // a file is empty if every line is blank, a comment or a document marker; tested line by line, so a large file
 // can't make the test slow
-const isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#.*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l))
+const isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#[\s\S]*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l))
 
 export function checkFile(root, entry, kind) {
   try {
@@ -201,8 +201,22 @@ export function summary(results, counts, failOn, failing, notes = []) {
   let out = `## Workflow and manifest check\n\nChecked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}\n\n`
   for (const n of notes) out += `- ${escapeMarkdown(n)}\n`
   if (notes.length) out += "\n"
-  for (const { file, kind, findings } of results) {
-    if (!findings.length) continue
+  // the charts and kustomizations left out come first, each with every file it left out on a line of its own, so no
+  // file can be left out unseen
+  for (const { file, kind, findings, files: left } of results.filter((r) => r.skipped)) {
+    out += `### ${escapeMarkdown(file)} (${kind})\n\n- **Info**: **${escapeMarkdown(findings[0].title)}**. ${escapeMarkdown(findings[0].text)}\n`
+    for (const [i, name] of left.entries()) {
+      const line = `  - ${escapeMarkdown(name)}\n`
+      if (Buffer.byteLength(out) + Buffer.byteLength(line) > SUMMARY_BYTES) {
+        out += `  - and ${left.length - i} more, which this summary has no room for\n`
+        break
+      }
+      out += line
+    }
+    out += "\n"
+  }
+  for (const { file, kind, findings, skipped } of results) {
+    if (skipped || !findings.length) continue
     let block = `### ${escapeMarkdown(file)} (${kind})\n\n`
     for (const f of findings) {
       const at = [place(f) ? clip(escapeMarkdown(place(f))) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
@@ -211,7 +225,7 @@ export function summary(results, counts, failOn, failing, notes = []) {
     block += "\n"
     // a file whose findings don't fit is named and left out, and the files after it still get theirs
     if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
-      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. The step's log lists them.\n`
+      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. Check the file in smaller parts to see them here.\n`
       if (Buffer.byteLength(out) + Buffer.byteLength(line) <= SUMMARY_BYTES + 50_000) out += line
       continue
     }
@@ -220,8 +234,13 @@ export function summary(results, counts, failOn, failing, notes = []) {
   return out
 }
 
-// the names of every file a note leaves out, so none can be left out unseen
-const named = (names) => names.join(", ")
+// a note for a chart or a kustomization: the annotation names the files only while it stays well under GitHub's
+// 4,096-character cut, and the summary always names every one
+function leftOut(file, kind, title, names, reason) {
+  const list = names.join(", ")
+  const text = `${plural(names.length, "file", "files")} left out, each named in the job summary${list.length <= 3000 ? `: ${list}` : ""}. ${reason}`
+  return { file, kind, skipped: true, files: names, findings: [{ level: "info", title, text }] }
+}
 
 export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd()
@@ -255,7 +274,7 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
         if (c !== null) charts.set(c, [...(charts.get(c) || []), e.name])
         return c === null
       })
-      for (const [c, names] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `Left out: ${named(names)}. A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] })
+      for (const [c, names] of charts) results.push(leftOut(c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, "A Helm chart, not checked", names, "A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead."))
       // a kustomization the patterns match, and the inputs it lists, are left out too, with one note that names them
       const owner = kustomizeOwners(root, files)
       const kusts = new Map()
@@ -265,7 +284,7 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
         kusts.set(k, [...(kusts.get(k) || []), e.name])
         return false
       })
-      for (const [k, names] of kusts) results.push({ file: k, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `Left out: ${named(names)}. A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are.` }] })
+      for (const [k, names] of kusts) results.push(leftOut(k, kind, "A kustomization, not checked as is", names, "A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are."))
     }
     for (const e of files) results.push({ file: e.name, kind, findings: checkFile(root, e, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) })
   }
@@ -273,10 +292,14 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]))
   for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0)
-  // the most serious first, in case GitHub shows only some of them. With annotations off, each finding is still a
-  // line of the log, starting with "- " so that no file text can open a line the runner reads as a command
-  const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level))
-  for (const [file, f] of flat) write(annotate ? annotation(file, f) + "\n" : `- ${LABEL[f.level]}: ${escapeData(file)}${f.line ? `:${f.line}` : ""}: ${escapeData(f.title)}${place(f) ? ` (${escapeData(place(f))})` : ""}. ${escapeData(f.text)}\n`)
+  // the most serious first, in case GitHub shows only some of them. Every line that carries text from a file is a
+  // workflow command, which the runner reads as one command and nothing else. With annotations off, nothing from
+  // the files is written to the log, since a plain line could still be read as the runner's older ##[ commands or
+  // matched by a problem matcher
+  if (annotate) {
+    const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level))
+    for (const [file, f] of flat) write(annotation(file, f) + "\n")
+  }
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes))
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}\nerrors=${counts.error}\nhigh=${counts.high}\nwarnings=${counts.warn}\ninfo=${counts.info}\nfailing=${failing}\n`)
   const checked = results.filter((r) => !r.skipped).length

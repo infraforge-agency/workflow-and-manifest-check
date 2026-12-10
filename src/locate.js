@@ -26,6 +26,9 @@ const merges = (node) => isAlias(node) || (isMap(node) && node.items.some((p) =>
 // unquoted words that manifests, read as kubectl reads them (YAML 1.1), take as true or false, and this reader
 // (YAML 1.2) takes as text
 const BOOL_11 = /^(y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$/
+// unquoted numbers with a sign and a 0b, 0o or 0x prefix, numbers that start with a dot, and dates, which the two
+// readers turn into different text
+const READ_APART = /^[-+]?0[bxo]|^[-+]?\.|^\d{4}-\d\d?-\d\d?/i
 
 // the value of a key as the engine reads it: the last of two equal keys wins (kubectl keeps the last), and a value
 // that a merge or an alias could supply, or that YAML 1.1 reads differently when yaml11 is set, is unsure
@@ -36,7 +39,10 @@ function value(node, key, yaml11 = false) {
   for (const p of node.items) if (isScalar(p.key) && p.key.value === key) found = p.value
   if (found === undefined || found === null) return undefined
   if (isAlias(found)) return UNSURE
-  if (isScalar(found)) return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_11.test(found.value) ? UNSURE : found.value
+  if (isScalar(found)) {
+    if (found.type === "PLAIN" && typeof found.source === "string" && READ_APART.test(found.source)) return UNSURE
+    return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_11.test(found.value) ? UNSURE : found.value
+  }
   return found
 }
 

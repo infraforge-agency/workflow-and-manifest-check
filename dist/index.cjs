@@ -11648,6 +11648,7 @@ function read(text) {
 }
 var merges = (node) => (0, import_yaml.isAlias)(node) || (0, import_yaml.isMap)(node) && node.items.some((p) => (0, import_yaml.isScalar)(p.key) && p.key.value === "<<");
 var BOOL_112 = /^(y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$/;
+var READ_APART = /^[-+]?0[bxo]|^[-+]?\.|^\d{4}-\d\d?-\d\d?/i;
 function value(node, key, yaml11 = false) {
   if (!(0, import_yaml.isMap)(node)) return void 0;
   if (merges(node)) return UNSURE;
@@ -11655,7 +11656,10 @@ function value(node, key, yaml11 = false) {
   for (const p of node.items) if ((0, import_yaml.isScalar)(p.key) && p.key.value === key) found = p.value;
   if (found === void 0 || found === null) return void 0;
   if ((0, import_yaml.isAlias)(found)) return UNSURE;
-  if ((0, import_yaml.isScalar)(found)) return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_112.test(found.value) ? UNSURE : found.value;
+  if ((0, import_yaml.isScalar)(found)) {
+    if (found.type === "PLAIN" && typeof found.source === "string" && READ_APART.test(found.source)) return UNSURE;
+    return yaml11 && found.type === "PLAIN" && typeof found.value === "string" && BOOL_112.test(found.value) ? UNSURE : found.value;
+  }
   return found;
 }
 function placer() {
@@ -11878,7 +11882,7 @@ function kustomizeOwners(root, matched) {
   }
   return owner;
 }
-var isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#.*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l));
+var isEmpty = (text) => text.split(/\r\n|\r|\n/).every((l) => /^[ \t]*(#[\s\S]*|---[ \t]*|\.\.\.[ \t]*)?$/.test(l));
 function checkFile(root, entry, kind) {
   try {
     if (entry.odd) return [{ level: "error", title: "Couldn't read this file", text: "Its name isn't valid UTF-8, so it can't be read or annotated under its own name. Rename it." }];
@@ -11923,8 +11927,25 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
   for (const n of notes) out += `- ${escapeMarkdown(n)}
 `;
   if (notes.length) out += "\n";
-  for (const { file, kind, findings } of results) {
-    if (!findings.length) continue;
+  for (const { file, kind, findings, files: left } of results.filter((r) => r.skipped)) {
+    out += `### ${escapeMarkdown(file)} (${kind})
+
+- **Info**: **${escapeMarkdown(findings[0].title)}**. ${escapeMarkdown(findings[0].text)}
+`;
+    for (const [i, name] of left.entries()) {
+      const line = `  - ${escapeMarkdown(name)}
+`;
+      if (Buffer.byteLength(out) + Buffer.byteLength(line) > SUMMARY_BYTES) {
+        out += `  - and ${left.length - i} more, which this summary has no room for
+`;
+        break;
+      }
+      out += line;
+    }
+    out += "\n";
+  }
+  for (const { file, kind, findings, skipped } of results) {
+    if (skipped || !findings.length) continue;
     let block = `### ${escapeMarkdown(file)} (${kind})
 
 `;
@@ -11935,7 +11956,7 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
     }
     block += "\n";
     if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
-      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. The step's log lists them.
+      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. Check the file in smaller parts to see them here.
 `;
       if (Buffer.byteLength(out) + Buffer.byteLength(line) <= SUMMARY_BYTES + 5e4) out += line;
       continue;
@@ -11944,7 +11965,11 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
   }
   return out;
 }
-var named = (names) => names.join(", ");
+function leftOut(file, kind, title, names, reason) {
+  const list2 = names.join(", ");
+  const text = `${plural(names.length, "file", "files")} left out, each named in the job summary${list2.length <= 3e3 ? `: ${list2}` : ""}. ${reason}`;
+  return { file, kind, skipped: true, files: names, findings: [{ level: "info", title, text }] };
+}
 function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd();
   let failOn = (input("fail-on", env) || "high").toLowerCase();
@@ -11977,7 +12002,7 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
         if (c !== null) charts.set(c, [...charts.get(c) || [], e.name]);
         return c === null;
       });
-      for (const [c, names] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `Left out: ${named(names)}. A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] });
+      for (const [c, names] of charts) results.push(leftOut(c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, "A Helm chart, not checked", names, "A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead."));
       const owner = kustomizeOwners(root, files);
       const kusts = /* @__PURE__ */ new Map();
       files = files.filter((e) => {
@@ -11986,16 +12011,17 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
         kusts.set(k, [...kusts.get(k) || [], e.name]);
         return false;
       });
-      for (const [k, names] of kusts) results.push({ file: k, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `Left out: ${named(names)}. A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are.` }] });
+      for (const [k, names] of kusts) results.push(leftOut(k, kind, "A kustomization, not checked as is", names, "A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are."));
     }
     for (const e of files) results.push({ file: e.name, kind, findings: checkFile(root, e, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) });
   }
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]));
   for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++;
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0);
-  const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
-  for (const [file, f] of flat) write(annotate ? annotation(file, f) + "\n" : `- ${LABEL[f.level]}: ${escapeData(file)}${f.line ? `:${f.line}` : ""}: ${escapeData(f.title)}${place(f) ? ` (${escapeData(place(f))})` : ""}. ${escapeData(f.text)}
-`);
+  if (annotate) {
+    const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
+    for (const [file, f] of flat) write(annotation(file, f) + "\n");
+  }
   if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes));
   if (env.GITHUB_OUTPUT) import_node_fs.default.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}
 errors=${counts.error}
