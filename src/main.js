@@ -9,6 +9,7 @@ import { manifestLines, workflowLines } from "./locate.js"
 export const LEVELS = ["error", "high", "warn", "info"]
 const LABEL = { error: "Error", high: "High", warn: "Warning", info: "Info" }
 const COMMAND = { error: "error", high: "error", warn: "warning", info: "notice" }
+const DEFAULT_WORKFLOWS = ".github/workflows/*.yml\n.github/workflows/*.yaml"
 // the engine's checks run in a browser too, and a few of its messages talk about that; these say the same in a log
 const REWORD = [
   ["Check it in parts of 500 KB or less.", "Split it into files of 500 KB or less."],
@@ -17,147 +18,191 @@ const REWORD = [
   ["Check the jobs in smaller parts.", "Split the jobs into smaller workflow files."],
 ]
 const MAX_BYTES = 2_000_000
-const SUMMARY_LIMIT = 900_000
+const SUMMARY_BYTES = 900_000
+const NOWHERE = new Set(["Workflow", "Manifests", "?"])
 
 export const reword = (s) => REWORD.reduce((t, [a, b]) => t.split(a).join(b), String(s))
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
 // workflow commands read a newline as the end of the command, and : and , as the end of a property, so anything
 // taken from a file (a step name, an expression, a path) is escaped before it is written out
 export const escapeData = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
 export const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C")
-// text from a file is shown as text in the summary, never as Markdown or HTML
-export const escapeMarkdown = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_[\]|~#])/g, "\\$1").replace(/\r?\n/g, " ")
+// text from a file is shown as text in the summary, never as Markdown, HTML or a link: line breaks become spaces,
+// every ASCII punctuation mark is escaped, and a zero-width space keeps addresses from turning into links
+export const escapeMarkdown = (s) => String(s)
+  .replace(/\r\n|\r|\n|\u2028|\u2029/g, " ")
+  .replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@/g, "@\u200B")
+  .replace(/[!-/:-@[-`{-~]/g, (c) => (c === "&" || c === "<" || c === ">" ? c : `\\${c}`))
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
 export function input(name, env = process.env) {
   return (env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] ?? "").trim()
 }
 
-// one glob per line; a line starting with ! leaves out what it matches; none, false or an empty value checks nothing
+// one glob per line; a line starting with ! leaves out what it matches; none or false checks nothing
 export function patterns(value) {
   if (/^(none|false)$/i.test(value.trim())) return []
   return value.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
 }
 
-// every file under the root, as a path with forward slashes, leaving out .git, node_modules and symbolic links
+// every file under the root, leaving out .git, node_modules and symbolic links. Names are read as bytes, so a name
+// that isn't valid UTF-8 is still found, and marked odd rather than read under a name that isn't its own.
 export function walk(root) {
   const out = []
-  const stack = [""]
+  const base = Buffer.from(root)
+  const slash = Buffer.from("/")
+  const stack = [Buffer.alloc(0)]
   while (stack.length) {
     const rel = stack.pop()
     let entries
     try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
+      entries = fs.readdirSync(rel.length ? Buffer.concat([base, slash, rel]) : base, { withFileTypes: true, encoding: "buffer" })
     } catch {
       continue
     }
     for (const e of entries) {
-      const p = rel ? `${rel}/${e.name}` : e.name
+      const raw = rel.length ? Buffer.concat([rel, slash, e.name]) : e.name
       if (e.isSymbolicLink()) continue
+      const name = raw.toString("utf8")
       if (e.isDirectory()) {
-        if (e.name !== ".git" && e.name !== "node_modules") stack.push(p)
-      } else if (e.isFile()) out.push(p)
+        const n = e.name.toString("utf8")
+        if (n !== ".git" && n !== "node_modules") stack.push(raw)
+      } else if (e.isFile()) out.push({ name, raw, odd: !Buffer.from(name, "utf8").equals(raw) })
     }
   }
-  return out.sort()
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
-export function select(files, globs) {
+const fullPath = (root, entry) => Buffer.concat([Buffer.from(root), Buffer.from("/"), entry.raw])
+
+export function select(entries, globs) {
   const take = globs.filter((g) => !g.startsWith("!")).map((g) => g.replace(/^\.\//, ""))
   const leave = globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1).replace(/^\.\//, ""))
-  return files.filter((f) => take.some((g) => path.posix.matchesGlob(f, g)) && !leave.some((g) => path.posix.matchesGlob(f, g)))
+  return entries.filter((e) => take.some((g) => path.posix.matchesGlob(e.name, g)) && !leave.some((g) => path.posix.matchesGlob(e.name, g)))
 }
 
-// the Helm chart a file belongs to, if it is one of the chart's own files (Chart.yaml, Chart.lock, values*.yaml) or
-// a template under its templates/, none of which is Kubernetes YAML until the chart is rendered
+// the Helm chart a file belongs to, if it is one of the chart's own files (Chart.yaml, Chart.lock, values*.yaml),
+// a test values file under ci/, or a template under templates/, none of which is Kubernetes YAML until the chart is
+// rendered
 export function chartOf(root, file) {
   const parts = file.split("/")
-  const base = parts.at(-1)
+  const has = (dir) => fs.existsSync(path.join(root, dir, "Chart.yaml"))
   const dir = parts.slice(0, -1).join("/")
-  if (/^(Chart\.ya?ml|Chart\.lock|values[^/]*\.ya?ml)$/.test(base) && fs.existsSync(path.join(root, dir, "Chart.yaml"))) return dir || "."
+  if (/^(Chart\.ya?ml|Chart\.lock|values[^/]*\.ya?ml)$/.test(parts.at(-1)) && has(dir)) return dir || "."
+  if (parts.length >= 2 && parts.at(-2) === "ci") {
+    const up = parts.slice(0, -2).join("/")
+    if (has(up)) return up || "."
+  }
   for (let i = parts.length - 2; i >= 0; i--) {
     const up = parts.slice(0, i).join("/")
-    if (parts[i] === "templates" && fs.existsSync(path.join(root, up, "Chart.yaml"))) return up || "."
+    if (parts[i] === "templates" && has(up)) return up || "."
   }
   return null
 }
 
 const KUSTOMIZATION = /(^|\/)(kustomization\.ya?ml|Kustomization)$/
-// the kustomization a file belongs to, if it is the kustomization itself or a patch it lists: kustomize allows both
-// to be less than a whole object (a kustomization's apiVersion and kind are optional, a patch holds only what it changes)
-export function kustomizePatches(root, files) {
+// the files a kustomization takes as input that are less than whole objects: the kustomization itself (its
+// apiVersion and kind are optional), the patches it lists (a patch holds only what it changes), and its generators'
+// files, configurations, replacements, transformers, validators, CRDs and OpenAPI schema
+export function kustomizeInputs(doc) {
+  const paths = []
+  const str = (v) => typeof v === "string" && v && !v.includes("\n")
+  const list = (v) => (Array.isArray(v) ? v : [])
+  for (const p of list(doc.patchesStrategicMerge)) if (str(p)) paths.push(p)
+  for (const key of ["patches", "patchesJson6902", "replacements"]) for (const p of list(doc[key])) {
+    if (str(p)) paths.push(p)
+    else if (p && str(p.path)) paths.push(p.path)
+  }
+  for (const key of ["configurations", "crds", "transformers", "generators", "validators"]) for (const p of list(doc[key])) if (str(p)) paths.push(p)
+  for (const key of ["configMapGenerator", "secretGenerator"]) for (const g of list(doc[key])) {
+    for (const f of list(g?.files)) if (str(f)) paths.push(f.includes("=") ? f.slice(f.indexOf("=") + 1) : f)
+    for (const f of list(g?.envs)) if (str(f)) paths.push(f)
+    if (str(g?.env)) paths.push(g.env)
+  }
+  if (doc.openapi && str(doc.openapi.path)) paths.push(doc.openapi.path)
+  return paths
+}
+
+// for the kustomizations among the matched files, which file belongs to which
+export function kustomizeOwners(root, matched) {
   const owner = new Map()
-  for (const k of files.filter((f) => KUSTOMIZATION.test(f))) {
-    const dir = path.posix.dirname(k)
-    owner.set(k, dir)
+  for (const k of matched.filter((e) => KUSTOMIZATION.test(e.name) && !e.odd)) {
+    const dir = path.posix.dirname(k.name)
+    owner.set(k.name, k.name)
     let doc
     try {
-      doc = yaml.load(fs.readFileSync(path.join(root, k), "utf8"))
+      const full = fullPath(root, k)
+      if (fs.statSync(full).size > MAX_BYTES) continue
+      doc = yaml.load(fs.readFileSync(full, "utf8"))
     } catch {
       continue
     }
     if (!doc || typeof doc !== "object") continue
-    const listed = []
-    for (const p of Array.isArray(doc.patchesStrategicMerge) ? doc.patchesStrategicMerge : []) if (typeof p === "string" && !p.includes("\n")) listed.push(p)
-    for (const key of ["patches", "patchesJson6902"]) for (const p of Array.isArray(doc[key]) ? doc[key] : []) {
-      if (typeof p === "string" && !p.includes("\n")) listed.push(p)
-      else if (p && typeof p.path === "string") listed.push(p.path)
-    }
-    for (const p of listed) {
+    for (const p of kustomizeInputs(doc)) {
       const full = path.posix.normalize(path.posix.join(dir === "." ? "" : dir, p))
-      if (!full.startsWith("../") && !path.posix.isAbsolute(full) && !owner.has(full)) owner.set(full, dir)
+      if (!full.startsWith("../") && full !== ".." && !path.posix.isAbsolute(full) && !/^[A-Za-z]:/.test(full) && !owner.has(full)) owner.set(full, k.name)
     }
   }
   return owner
 }
 
-export function checkFile(root, file, kind) {
-  const full = path.join(root, file)
-  const size = fs.statSync(full).size
-  if (size > MAX_BYTES) return [{ level: "error", title: "File too large to check", text: `This file is ${Math.round(size / 1000)} KB, more than this check reads. Split it into files of 500 KB or less.` }]
-  const text = fs.readFileSync(full, "utf8")
-  if (kind === "manifest" && !text.replace(/^\s*#.*$/gm, "").replace(/^\s*---\s*$/gm, "").trim()) return [{ level: "info", title: "No manifest in this file", text: "The file is empty, or holds only comments." }]
-  let result
+// a file is empty if every line is blank, a comment or a document marker; tested line by line, so a large file
+// can't make the test slow
+const isEmpty = (text) => text.split("\n").every((l) => /^[ \t\r]*(#.*|---[ \t\r]*|\.\.\.[ \t\r]*)?$/.test(l))
+
+export function checkFile(root, entry, kind) {
   try {
-    result = kind === "workflow" ? checkWorkflow(text) : checkManifests(text)
-  } catch {
-    result = { error: "The check couldn't finish on this file." }
+    if (entry.odd) return [{ level: "error", title: "Couldn't read this file", text: "Its name isn't valid UTF-8, so it can't be read or annotated under its own name. Rename it." }]
+    const full = fullPath(root, entry)
+    const size = fs.statSync(full).size
+    if (size > MAX_BYTES) return [{ level: "error", title: "File too large to check", text: `This file is ${Math.round(size / 1000)} KB, more than this check reads. Split it into files of 500 KB or less.` }]
+    const text = fs.readFileSync(full, "utf8")
+    if (kind === "manifest" && isEmpty(text)) return [{ level: "info", title: "No manifest in this file", text: "The file is empty, or holds only comments." }]
+    let result
+    try {
+      result = kind === "workflow" ? checkWorkflow(text) : checkManifests(text)
+    } catch {
+      result = { error: "The check couldn't finish on this file." }
+    }
+    if (result.error) {
+      const hint = kind === "manifest" && /\{\{/.test(text) ? " If this is a template, such as a Helm chart, check its rendered output instead (helm template)." : ""
+      return [{ level: "error", title: "Couldn't check this file", text: reword(result.error) + hint }]
+    }
+    const lines = kind === "workflow" ? workflowLines(text) : manifestLines(text)
+    return result.findings.map((f) => ({ level: f.level, title: reword(f.title), text: reword(f.text), where: f.where, line: lines.get(f.where), cut: !!f.cut }))
+  } catch (e) {
+    return [{ level: "error", title: "Couldn't read this file", text: `Reading it failed (${e?.code || "an error"}).` }]
   }
-  if (result.error) {
-    const hint = kind === "manifest" && /\{\{/.test(text) ? " If this is a template, such as a Helm chart, check its rendered output instead (helm template)." : ""
-    return [{ level: "error", title: "Couldn't check this file", text: reword(result.error) + hint }]
-  }
-  const lines = kind === "workflow" ? workflowLines(text) : manifestLines(text)
-  return result.findings.map((f) => ({ level: f.level, title: reword(f.title), text: reword(f.text), where: f.where, line: lines.get(f.where) }))
 }
+
+const place = (f) => (f.where && !NOWHERE.has(f.where) ? f.where : null)
 
 export function annotation(file, f) {
   const props = [`file=${escapeProperty(file)}`]
   if (f.line) props.push(`line=${f.line}`)
-  const where = f.where && !/^(Workflow|Manifests)$/.test(f.where) ? ` (${f.where})` : ""
-  props.push(`title=${escapeProperty(`${LABEL[f.level]}: ${f.title}${where}`)}`)
+  props.push(`title=${escapeProperty(`${LABEL[f.level]}: ${f.title}${place(f) ? ` (${place(f)})` : ""}`)}`)
   return `::${COMMAND[f.level]} ${props.join(",")}::${escapeData(f.text)}`
 }
 
-export function summary(results, counts, failOn, failing) {
+const countWords = (counts) => LEVELS.filter((l) => counts[l]).map((l) => (l === "warn" ? plural(counts[l], "warning", "warnings") : l === "error" ? plural(counts[l], "error", "errors") : `${counts[l]} ${l}`))
+
+export function summary(results, counts, failOn, failing, notes = []) {
   const files = results.filter((r) => !r.skipped).length
-  const total = LEVELS.reduce((n, l) => n + counts[l], 0)
-  const parts = LEVELS.filter((l) => counts[l]).map((l) => `${counts[l]} ${l === "warn" ? (counts[l] === 1 ? "warning" : "warnings") : l === "error" ? (counts[l] === 1 ? "error" : "errors") : l}`)
-  const head = [
-    "## Workflow and manifest check",
-    "",
-    `Checked ${files} ${files === 1 ? "file" : "files"}: ${total ? parts.join(", ") : "nothing found"}. ${failOn === "never" ? "Set not to fail." : `Fails on ${LABEL[failOn].toLowerCase()} and above${failing ? `, and ${failing} ${failing === 1 ? "finding is" : "findings are"} at that level.` : ", and nothing is at that level."}`}`,
-    "",
-  ]
-  let out = head.join("\n")
+  const parts = countWords(counts)
+  const verdict = failOn === "never" ? "Set not to fail." : `Fails on ${LABEL[failOn].toLowerCase()} and above, and ${failing ? `${plural(failing, "finding is", "findings are")} at or above that level.` : "nothing is at or above that level."}`
+  let out = `## Workflow and manifest check\n\nChecked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}\n\n`
+  for (const n of notes) out += `- ${escapeMarkdown(n)}\n`
+  if (notes.length) out += "\n"
   for (const { file, kind, findings } of results) {
     if (!findings.length) continue
     let block = `### ${escapeMarkdown(file)} (${kind})\n\n`
     for (const f of findings) {
-      const at = [f.where && !/^(Workflow|Manifests)$/.test(f.where) ? escapeMarkdown(f.where) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
+      const at = [place(f) ? escapeMarkdown(place(f)) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
       block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${escapeMarkdown(f.title)}**. ${escapeMarkdown(f.text)}\n`
     }
     block += "\n"
-    if (out.length + block.length > SUMMARY_LIMIT) {
+    if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
       out += "The rest of the findings are left out of this summary, which has a size limit. The annotations and the step's log list them.\n"
       break
     }
@@ -166,59 +211,70 @@ export function summary(results, counts, failOn, failing) {
   return out
 }
 
+// the names of the files a note leaves out, the first ten in full
+const named = (names) => (names.length <= 10 ? names.join(", ") : `${names.slice(0, 10).join(", ")} and ${names.length - 10} more`)
+
 export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd()
-  const failOn = (input("fail-on", env) || "high").toLowerCase()
+  let failOn = (input("fail-on", env) || "high").toLowerCase()
+  if (failOn === "warning") failOn = "warn"
   if (![...LEVELS, "never"].includes(failOn)) {
     write(`::error title=Invalid fail-on::fail-on is ${escapeData(failOn)}. Use error, high, warn, info or never.\n`)
     return 1
   }
   const annotate = !/^false$/i.test(input("annotations", env) || "true")
-  const raw = { workflow: env["INPUT_WORKFLOWS"] === undefined ? ".github/workflows/*.yml\n.github/workflows/*.yaml" : input("workflows", env), manifest: input("manifests", env) }
-  const all = walk(root)
+  // an empty workflows value (an unset variable, for example) means the default; none or false skips workflows
+  const raw = { workflow: input("workflows", env) || DEFAULT_WORKFLOWS, manifest: input("manifests", env) }
+  const globs = { workflow: patterns(raw.workflow), manifest: patterns(raw.manifest) }
+  const notes = []
+  const warn = (title, text) => {
+    write(`::warning title=${escapeProperty(title)}::${escapeData(text)}\n`)
+    notes.push(`${title}: ${text}`)
+  }
+  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "The workflows input is none and the manifests input is empty, so no file was checked.")
+  const all = globs.workflow.length || globs.manifest.length ? walk(root) : []
   const results = []
   for (const kind of ["workflow", "manifest"]) {
-    const globs = patterns(raw[kind])
-    if (!globs.length) continue
-    let files = select(all, globs)
-    if (!files.length) write(`::warning title=No ${kind} files matched::No file matched the ${kind}s input (${escapeData(globs.join(", "))}).\n`)
+    if (!globs[kind].length) continue
+    let files = select(all, globs[kind])
+    if (!files.length) warn(`No ${kind} files matched`, `No file matched the ${kind}s input (${globs[kind].join(", ")}).`)
     if (kind === "manifest") {
-      // a Helm chart's files are left out, with one note for each chart
+      // a Helm chart's files are left out, with one note for each chart that names them
       const charts = new Map()
-      files = files.filter((f) => {
-        const c = chartOf(root, f)
-        if (c !== null) charts.set(c, (charts.get(c) || 0) + 1)
+      files = files.filter((e) => {
+        const c = e.odd ? null : chartOf(root, e.name)
+        if (c !== null) charts.set(c, [...(charts.get(c) || []), e.name])
         return c === null
       })
-      for (const [c, n] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `${n} ${n === 1 ? "file" : "files"} matched in this chart ${n === 1 ? "is one of its templates or its own settings, which are" : "are its templates or its own settings, which are"} only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] })
-      // a kustomization and the patches it lists are left out too, with one note for each kustomization
-      const owner = kustomizePatches(root, all)
+      for (const [c, names] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `Left out: ${named(names)}. A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] })
+      // a kustomization the patterns match, and the inputs it lists, are left out too, with one note that names them
+      const owner = kustomizeOwners(root, files)
       const kusts = new Map()
-      files = files.filter((f) => {
-        if (!owner.has(f)) return true
-        const k = owner.get(f)
-        if (!kusts.has(k)) kusts.set(k, { n: 0, file: all.find((x) => KUSTOMIZATION.test(x) && path.posix.dirname(x) === k) })
-        kusts.get(k).n++
+      files = files.filter((e) => {
+        if (!owner.has(e.name)) return true
+        const k = owner.get(e.name)
+        kusts.set(k, [...(kusts.get(k) || []), e.name])
         return false
       })
-      for (const [, { n, file }] of kusts) results.push({ file, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `${n} ${n === 1 ? "file" : "files"} matched here ${n === 1 ? "is" : "are"} this kustomization or the patches it lists, which kustomize builds into whole objects. Check the output of kustomize build for those. The resources it lists are checked as they are.` }] })
+      for (const [k, names] of kusts) results.push({ file: k, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `Left out: ${named(names)}. A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are.` }] })
     }
-    for (const file of files) results.push({ file, kind, findings: checkFile(root, file, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) })
+    for (const e of files) results.push({ file: e.name, kind, findings: checkFile(root, e, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) })
   }
+  // the engine's note that it cut a file's findings at 300 is shown, but not counted as a finding
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]))
-  for (const r of results) for (const f of r.findings) counts[f.level]++
+  for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0)
   if (annotate) {
     // the most serious first, in case GitHub shows only some of them
     const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level))
     for (const [file, f] of flat) write(annotation(file, f) + "\n")
   }
-  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing))
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes))
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}\nerrors=${counts.error}\nhigh=${counts.high}\nwarnings=${counts.warn}\ninfo=${counts.info}\nfailing=${failing}\n`)
   const checked = results.filter((r) => !r.skipped).length
-  write(`Checked ${checked} ${checked === 1 ? "file" : "files"}: ${counts.error} errors, ${counts.high} high, ${counts.warn} warnings, ${counts.info} info.\n`)
+  write(`Checked ${plural(checked, "file", "files")}: ${plural(counts.error, "error", "errors")}, ${counts.high} high, ${plural(counts.warn, "warning", "warnings")}, ${counts.info} info.\n`)
   if (failing) {
-    write(`::error title=Workflow and manifest check::${failing} ${failing === 1 ? "finding is" : "findings are"} at ${escapeData(failOn)} or above. The job summary lists them.\n`)
+    write(`::error title=Workflow and manifest check::${plural(failing, "finding is", "findings are")} at ${escapeData(failOn)} or above. The job summary lists them.\n`)
     return 1
   }
   return 0

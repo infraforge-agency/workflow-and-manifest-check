@@ -1,14 +1,17 @@
 // Finds the line each finding points at. The engine names a place ("Job build, step Checkout", "Deployment web",
 // "Document 3") rather than a line, so the file is read a second time with a parser that keeps positions, and each
-// name is worked out the same way the engine works it out. A name that can't be placed gets no line, and its
-// annotation goes on the file as a whole: no line is better than a wrong one.
-import { LineCounter, isMap, isSeq, parseAllDocuments } from "yaml"
+// name is worked out the same way the engine works it out. A name that can't be placed with certainty (two places
+// share it, or an alias or merge key could change it) gets no line, and its annotation goes on the file as a whole:
+// no line is better than a wrong one.
+import { LineCounter, isAlias, isMap, isScalar, isSeq, parseAllDocuments } from "yaml"
+
+const UNSURE = Symbol("unsure")
 
 function read(text) {
   const lines = new LineCounter()
   let docs
   try {
-    docs = parseAllDocuments(text.replace(/^﻿/, ""), { lineCounter: lines, uniqueKeys: false, strict: false, prettyErrors: false })
+    docs = parseAllDocuments(text.replace(/^\uFEFF/, ""), { lineCounter: lines, uniqueKeys: false, strict: false, prettyErrors: false })
   } catch {
     return null
   }
@@ -17,54 +20,100 @@ function read(text) {
   return { docs, line }
 }
 
-const value = (node, key) => {
+// a node that is an alias, or a mapping with a merge key (<<), can hold keys this reader doesn't see
+const merges = (node) => isAlias(node) || (isMap(node) && node.items.some((p) => isScalar(p.key) && p.key.value === "<<"))
+
+// the value of a key as the engine reads it: the last of two equal keys wins (kubectl keeps the last), and a value
+// that a merge or an alias could supply is unsure
+function value(node, key) {
   if (!isMap(node)) return undefined
-  const v = node.get(key, true)
-  return v && "value" in v && !isMap(v) && !isSeq(v) ? v.value : v
+  if (merges(node)) return UNSURE
+  let found
+  for (const p of node.items) if (isScalar(p.key) && p.key.value === key) found = p.value
+  if (found === undefined || found === null) return undefined
+  if (isAlias(found)) return UNSURE
+  if (isScalar(found)) return found.value
+  return found
 }
+
+// a label that names more than one place, or one that is unsure, gets no line
+function placer() {
+  const map = new Map()
+  const unsure = new Set()
+  return {
+    put(label, line) {
+      if (label === UNSURE) return
+      if (map.has(label)) map.set(label, undefined)
+      else map.set(label, line)
+    },
+    // every label that starts with the prefix gets no line, and "*" means every label
+    spoil(prefix) { unsure.add(prefix) },
+    done() {
+      for (const p of unsure) for (const k of map.keys()) if (p === "*" || k.startsWith(p)) map.set(k, undefined)
+      return map
+    },
+  }
+}
+
+const label = (v) => (v === UNSURE ? UNSURE : v)
 
 // a workflow: "Job <id>" and "Job <id>, step <name, id or number>"
 export function workflowLines(text) {
-  const map = new Map()
+  const out = placer()
   const r = read(text)
-  const jobs = r && r.docs.length === 1 ? r.docs[0].contents?.get?.("jobs", true) : null
-  if (!isMap(jobs)) return map
+  const docs = r ? r.docs.filter((d) => d.contents !== null) : []
+  if (docs.length !== 1) return out.done()
+  const root = docs[0].contents
+  if (merges(root)) return out.done()
+  const jobs = value(root, "jobs")
+  if (!isMap(jobs) || merges(jobs)) return out.done()
   for (const pair of jobs.items) {
-    const id = pair.key && "value" in pair.key ? String(pair.key.value) : null
-    if (id === null) continue
-    const job = `Job ${id}`
-    if (!map.has(job)) map.set(job, r.line(pair.key))
-    const steps = isMap(pair.value) ? pair.value.get("steps", true) : null
+    if (!isScalar(pair.key)) continue
+    const job = `Job ${pair.key.value}`
+    out.put(job, r.line(pair.key))
+    // a job's steps that an alias or a merge key could change get no line, and the job keeps its own
+    const steps = value(pair.value, "steps")
+    if (steps === UNSURE) { out.spoil(`${job}, step `); continue }
     if (!isSeq(steps)) continue
     steps.items.forEach((st, i) => {
-      const label = `${job}, step ${value(st, "name") || value(st, "id") || i + 1}`
-      if (!map.has(label)) map.set(label, r.line(st))
+      if (merges(st)) { out.spoil(`${job}, step `); return }
+      const name = value(st, "name")
+      const id = value(st, "id")
+      if (name === UNSURE || id === UNSURE) { out.spoil(`${job}, step `); return }
+      const shown = (name !== undefined && !isMap(name) && !isSeq(name) ? name : null) || (id !== undefined && !isMap(id) && !isSeq(id) ? id : null) || i + 1
+      out.put(`${job}, step ${shown}`, r.line(st))
     })
   }
-  return map
+  return out.done()
 }
 
-// manifests: "<kind> <name>", "<kind>" or "Document <n>", counting the items of a List as the engine does
+// manifests: "<kind> <name>", "<kind>" or "Document <n>", leaving out empty documents and counting the items of a
+// List as the engine does
 export function manifestLines(text) {
-  const map = new Map()
+  const out = placer()
   const r = read(text)
-  if (!r) return map
+  if (!r) return out.done()
   const nodes = []
   for (const doc of r.docs) {
     const c = doc.contents
-    const items = isMap(c) && value(c, "kind") === "List" ? c.get("items", true) : null
+    if (c === null || (isScalar(c) && (c.value === null || c.value === undefined))) continue
+    if (merges(c)) { out.spoil("*"); continue }
+    const items = isMap(c) && value(c, "kind") === "List" ? value(c, "items") : null
     if (isSeq(items)) nodes.push(...items.items)
     else nodes.push(c)
   }
   nodes.forEach((node, i) => {
-    let label = `Document ${i + 1}`
+    if (isAlias(node) || merges(node)) { out.spoil("*"); return }
+    let name = `Document ${i + 1}`
     if (isMap(node)) {
       const kind = value(node, "kind")
-      const meta = node.get("metadata", true)
-      const name = isMap(meta) ? value(meta, "name") : undefined
-      label = `${kind || "?"}${name ? ` ${name}` : ""}`
+      const meta = value(node, "metadata")
+      if (kind === UNSURE || meta === UNSURE || merges(meta)) { out.spoil("*"); return }
+      const n = isMap(meta) ? value(meta, "name") : undefined
+      if (n === UNSURE) { out.spoil("*"); return }
+      name = `${kind || "?"}${n ? ` ${n}` : ""}`
     }
-    if (!map.has(label)) map.set(label, r.line(node))
+    out.put(label(name), r.line(node))
   })
-  return map
+  return out.done()
 }

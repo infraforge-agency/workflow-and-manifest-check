@@ -39,11 +39,11 @@ var require_identity = __commonJS({
     var SCALAR = /* @__PURE__ */ Symbol.for("yaml.scalar");
     var SEQ = /* @__PURE__ */ Symbol.for("yaml.seq");
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
-    var isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
+    var isAlias2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
     var isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC;
     var isMap2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
     var isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR;
-    var isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
+    var isScalar2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
     var isSeq2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ;
     function isCollection(node) {
       if (node && typeof node === "object")
@@ -65,7 +65,7 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    var hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor;
+    var hasAnchor = (node) => (isScalar2(node) || isCollection(node)) && !!node.anchor;
     exports2.ALIAS = ALIAS;
     exports2.DOC = DOC;
     exports2.MAP = MAP;
@@ -74,13 +74,13 @@ var require_identity = __commonJS({
     exports2.SCALAR = SCALAR;
     exports2.SEQ = SEQ;
     exports2.hasAnchor = hasAnchor;
-    exports2.isAlias = isAlias;
+    exports2.isAlias = isAlias2;
     exports2.isCollection = isCollection;
     exports2.isDocument = isDocument;
     exports2.isMap = isMap2;
     exports2.isNode = isNode;
     exports2.isPair = isPair;
-    exports2.isScalar = isScalar;
+    exports2.isScalar = isScalar2;
     exports2.isSeq = isSeq2;
   }
 });
@@ -5625,7 +5625,7 @@ var require_cst = __commonJS({
     var FLOW_END = "";
     var SCALAR = "";
     var isCollection = (token) => !!token && "items" in token;
-    var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
+    var isScalar2 = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5709,7 +5709,7 @@ var require_cst = __commonJS({
     exports2.FLOW_END = FLOW_END;
     exports2.SCALAR = SCALAR;
     exports2.isCollection = isCollection;
-    exports2.isScalar = isScalar;
+    exports2.isScalar = isScalar2;
     exports2.prettyToken = prettyToken;
     exports2.tokenType = tokenType;
   }
@@ -5720,7 +5720,7 @@ var require_lexer = __commonJS({
   "node_modules/yaml/dist/parse/lexer.js"(exports2) {
     "use strict";
     var cst = require_cst();
-    function isEmpty(ch) {
+    function isEmpty2(ch) {
       switch (ch) {
         case void 0:
         case " ":
@@ -5798,7 +5798,7 @@ var require_lexer = __commonJS({
         }
         if (ch === "-" || ch === ".") {
           const dt = this.buffer.substr(offset, 3);
-          if ((dt === "---" || dt === "...") && isEmpty(this.buffer[offset + 3]))
+          if ((dt === "---" || dt === "...") && isEmpty2(this.buffer[offset + 3]))
             return -1;
         }
         return offset;
@@ -5897,7 +5897,7 @@ var require_lexer = __commonJS({
           if (!this.atEnd && !this.hasChars(4))
             return this.setNext("line-start");
           const s = this.peek(3);
-          if ((s === "---" || s === "...") && isEmpty(this.charAt(3))) {
+          if ((s === "---" || s === "...") && isEmpty2(this.charAt(3))) {
             yield* this.pushCount(3);
             this.indentValue = 0;
             this.indentNext = 0;
@@ -5905,7 +5905,7 @@ var require_lexer = __commonJS({
           }
         }
         this.indentValue = yield* this.pushSpaces(false);
-        if (this.indentNext > this.indentValue && !isEmpty(this.charAt(1)))
+        if (this.indentNext > this.indentValue && !isEmpty2(this.charAt(1)))
           this.indentNext = this.indentValue;
         return yield* this.parseBlockStart();
       }
@@ -5913,7 +5913,7 @@ var require_lexer = __commonJS({
         const [ch0, ch1] = this.peek(2);
         if (!ch1 && !this.atEnd)
           return this.setNext("block-start");
-        if ((ch0 === "-" || ch0 === "?" || ch0 === ":") && isEmpty(ch1)) {
+        if ((ch0 === "-" || ch0 === "?" || ch0 === ":") && isEmpty2(ch1)) {
           const n = (yield* this.pushCount(1)) + (yield* this.pushSpaces(true));
           this.indentNext = this.indentValue + 1;
           this.indentValue += n;
@@ -5977,7 +5977,7 @@ var require_lexer = __commonJS({
         const line = this.getLine();
         if (line === null)
           return this.setNext("flow");
-        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
+        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty2(line[3])) {
           const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
           if (!atFlowEndMarker) {
             this.flowLevel = 0;
@@ -6019,7 +6019,7 @@ var require_lexer = __commonJS({
             return yield* this.parseQuotedScalar();
           case ":": {
             const next = this.charAt(1);
-            if (this.flowKey || isEmpty(next) || next === ",") {
+            if (this.flowKey || isEmpty2(next) || next === ",") {
               this.flowKey = false;
               yield* this.pushCount(1);
               yield* this.pushSpaces(true);
@@ -6082,7 +6082,7 @@ var require_lexer = __commonJS({
           else if (ch !== "-")
             break;
         }
-        return yield* this.pushUntil((ch) => isEmpty(ch) || ch === "#");
+        return yield* this.pushUntil((ch) => isEmpty2(ch) || ch === "#");
       }
       *parseBlockScalar() {
         let nl = this.pos - 1;
@@ -6164,10 +6164,10 @@ var require_lexer = __commonJS({
         while (ch = this.buffer[++i]) {
           if (ch === ":") {
             const next = this.buffer[i + 1];
-            if (isEmpty(next) || inFlow && flowIndicatorChars.has(next))
+            if (isEmpty2(next) || inFlow && flowIndicatorChars.has(next))
               break;
             end = i;
-          } else if (isEmpty(ch)) {
+          } else if (isEmpty2(ch)) {
             let next = this.buffer[i + 1];
             if (ch === "\r") {
               if (next === "\n") {
@@ -6234,7 +6234,7 @@ var require_lexer = __commonJS({
             case ":": {
               const inFlow = this.flowLevel > 0;
               const ch1 = this.charAt(1);
-              if (isEmpty(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
+              if (isEmpty2(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
                 if (!inFlow)
                   this.indentNext = this.indentValue + 1;
                 else if (this.flowKey)
@@ -6253,7 +6253,7 @@ var require_lexer = __commonJS({
         if (this.charAt(1) === "<") {
           let i = this.pos + 2;
           let ch = this.buffer[i];
-          while (!isEmpty(ch) && ch !== ">")
+          while (!isEmpty2(ch) && ch !== ">")
             ch = this.buffer[++i];
           return yield* this.pushToIndex(ch === ">" ? i + 1 : i, false);
         } else {
@@ -11518,7 +11518,7 @@ function checkWorkflow(text) {
     const ro = job["runs-on"];
     const written = typeof ro === "string" ? [ro] : Array.isArray(ro) ? ro.map(String) : isObj(ro) && Array.isArray(ro.labels) ? ro.labels.map(String) : isObj(ro) && typeof ro.labels === "string" ? [ro.labels] : [];
     const runsOn = /* @__PURE__ */ new Set(), keys = /* @__PURE__ */ new Set(), mx = job.strategy?.matrix;
-    const label = (x) => {
+    const label2 = (x) => {
       for (const y of Array.isArray(x) ? x : [x]) runsOn.add(String(y));
     };
     let included = null;
@@ -11530,7 +11530,7 @@ function checkWorkflow(text) {
       }
       if (keys.has(m[1])) continue;
       keys.add(m[1]);
-      if (Array.isArray(mx?.[m[1]])) mx[m[1]].forEach((x) => label(x));
+      if (Array.isArray(mx?.[m[1]])) mx[m[1]].forEach((x) => label2(x));
       if (Array.isArray(mx?.include)) {
         if (!included) {
           included = /* @__PURE__ */ new Map();
@@ -11540,7 +11540,7 @@ function checkWorkflow(text) {
             else included.set(k, [v]);
           }
         }
-        for (const v of included.get(m[1]) ?? []) label(v);
+        for (const v of included.get(m[1]) ?? []) label2(v);
       }
     }
     const selfHosted = runsOn.has("self-hosted");
@@ -11633,11 +11633,12 @@ function checkWorkflow(text) {
 
 // src/locate.js
 var import_yaml = __toESM(require_dist(), 1);
+var UNSURE = /* @__PURE__ */ Symbol("unsure");
 function read(text) {
   const lines = new import_yaml.LineCounter();
   let docs;
   try {
-    docs = (0, import_yaml.parseAllDocuments)(text.replace(/^﻿/, ""), { lineCounter: lines, uniqueKeys: false, strict: false, prettyErrors: false });
+    docs = (0, import_yaml.parseAllDocuments)(text.replace(/^\uFEFF/, ""), { lineCounter: lines, uniqueKeys: false, strict: false, prettyErrors: false });
   } catch {
     return null;
   }
@@ -11645,58 +11646,119 @@ function read(text) {
   const line = (node) => node?.range ? lines.linePos(node.range[0]).line : void 0;
   return { docs, line };
 }
-var value = (node, key) => {
+var merges = (node) => (0, import_yaml.isAlias)(node) || (0, import_yaml.isMap)(node) && node.items.some((p) => (0, import_yaml.isScalar)(p.key) && p.key.value === "<<");
+function value(node, key) {
   if (!(0, import_yaml.isMap)(node)) return void 0;
-  const v = node.get(key, true);
-  return v && "value" in v && !(0, import_yaml.isMap)(v) && !(0, import_yaml.isSeq)(v) ? v.value : v;
-};
-function workflowLines(text) {
+  if (merges(node)) return UNSURE;
+  let found;
+  for (const p of node.items) if ((0, import_yaml.isScalar)(p.key) && p.key.value === key) found = p.value;
+  if (found === void 0 || found === null) return void 0;
+  if ((0, import_yaml.isAlias)(found)) return UNSURE;
+  if ((0, import_yaml.isScalar)(found)) return found.value;
+  return found;
+}
+function placer() {
   const map2 = /* @__PURE__ */ new Map();
+  const unsure = /* @__PURE__ */ new Set();
+  return {
+    put(label2, line) {
+      if (label2 === UNSURE) return;
+      if (map2.has(label2)) map2.set(label2, void 0);
+      else map2.set(label2, line);
+    },
+    // every label that starts with the prefix gets no line, and "*" means every label
+    spoil(prefix) {
+      unsure.add(prefix);
+    },
+    done() {
+      for (const p of unsure) for (const k of map2.keys()) if (p === "*" || k.startsWith(p)) map2.set(k, void 0);
+      return map2;
+    }
+  };
+}
+var label = (v) => v === UNSURE ? UNSURE : v;
+function workflowLines(text) {
+  const out = placer();
   const r = read(text);
-  const jobs = r && r.docs.length === 1 ? r.docs[0].contents?.get?.("jobs", true) : null;
-  if (!(0, import_yaml.isMap)(jobs)) return map2;
+  const docs = r ? r.docs.filter((d) => d.contents !== null) : [];
+  if (docs.length !== 1) return out.done();
+  const root = docs[0].contents;
+  if (merges(root)) return out.done();
+  const jobs = value(root, "jobs");
+  if (!(0, import_yaml.isMap)(jobs) || merges(jobs)) return out.done();
   for (const pair of jobs.items) {
-    const id = pair.key && "value" in pair.key ? String(pair.key.value) : null;
-    if (id === null) continue;
-    const job = `Job ${id}`;
-    if (!map2.has(job)) map2.set(job, r.line(pair.key));
-    const steps = (0, import_yaml.isMap)(pair.value) ? pair.value.get("steps", true) : null;
+    if (!(0, import_yaml.isScalar)(pair.key)) continue;
+    const job = `Job ${pair.key.value}`;
+    out.put(job, r.line(pair.key));
+    const steps = value(pair.value, "steps");
+    if (steps === UNSURE) {
+      out.spoil(`${job}, step `);
+      continue;
+    }
     if (!(0, import_yaml.isSeq)(steps)) continue;
     steps.items.forEach((st, i) => {
-      const label = `${job}, step ${value(st, "name") || value(st, "id") || i + 1}`;
-      if (!map2.has(label)) map2.set(label, r.line(st));
+      if (merges(st)) {
+        out.spoil(`${job}, step `);
+        return;
+      }
+      const name = value(st, "name");
+      const id = value(st, "id");
+      if (name === UNSURE || id === UNSURE) {
+        out.spoil(`${job}, step `);
+        return;
+      }
+      const shown2 = (name !== void 0 && !(0, import_yaml.isMap)(name) && !(0, import_yaml.isSeq)(name) ? name : null) || (id !== void 0 && !(0, import_yaml.isMap)(id) && !(0, import_yaml.isSeq)(id) ? id : null) || i + 1;
+      out.put(`${job}, step ${shown2}`, r.line(st));
     });
   }
-  return map2;
+  return out.done();
 }
 function manifestLines(text) {
-  const map2 = /* @__PURE__ */ new Map();
+  const out = placer();
   const r = read(text);
-  if (!r) return map2;
+  if (!r) return out.done();
   const nodes = [];
   for (const doc of r.docs) {
     const c = doc.contents;
-    const items = (0, import_yaml.isMap)(c) && value(c, "kind") === "List" ? c.get("items", true) : null;
+    if (c === null || (0, import_yaml.isScalar)(c) && (c.value === null || c.value === void 0)) continue;
+    if (merges(c)) {
+      out.spoil("*");
+      continue;
+    }
+    const items = (0, import_yaml.isMap)(c) && value(c, "kind") === "List" ? value(c, "items") : null;
     if ((0, import_yaml.isSeq)(items)) nodes.push(...items.items);
     else nodes.push(c);
   }
   nodes.forEach((node, i) => {
-    let label = `Document ${i + 1}`;
+    if ((0, import_yaml.isAlias)(node) || merges(node)) {
+      out.spoil("*");
+      return;
+    }
+    let name = `Document ${i + 1}`;
     if ((0, import_yaml.isMap)(node)) {
       const kind = value(node, "kind");
-      const meta = node.get("metadata", true);
-      const name = (0, import_yaml.isMap)(meta) ? value(meta, "name") : void 0;
-      label = `${kind || "?"}${name ? ` ${name}` : ""}`;
+      const meta = value(node, "metadata");
+      if (kind === UNSURE || meta === UNSURE || merges(meta)) {
+        out.spoil("*");
+        return;
+      }
+      const n = (0, import_yaml.isMap)(meta) ? value(meta, "name") : void 0;
+      if (n === UNSURE) {
+        out.spoil("*");
+        return;
+      }
+      name = `${kind || "?"}${n ? ` ${n}` : ""}`;
     }
-    if (!map2.has(label)) map2.set(label, r.line(node));
+    out.put(label(name), r.line(node));
   });
-  return map2;
+  return out.done();
 }
 
 // src/main.js
 var LEVELS = ["error", "high", "warn", "info"];
 var LABEL = { error: "Error", high: "High", warn: "Warning", info: "Info" };
 var COMMAND = { error: "error", high: "error", warn: "warning", info: "notice" };
+var DEFAULT_WORKFLOWS = ".github/workflows/*.yml\n.github/workflows/*.yaml";
 var REWORD = [
   ["Check it in parts of 500 KB or less.", "Split it into files of 500 KB or less."],
   [" and paste the output", " and check the output"],
@@ -11704,11 +11766,13 @@ var REWORD = [
   ["Check the jobs in smaller parts.", "Split the jobs into smaller workflow files."]
 ];
 var MAX_BYTES = 2e6;
-var SUMMARY_LIMIT = 9e5;
+var SUMMARY_BYTES = 9e5;
+var NOWHERE = /* @__PURE__ */ new Set(["Workflow", "Manifests", "?"]);
 var reword = (s) => REWORD.reduce((t, [a, b]) => t.split(a).join(b), String(s));
+var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 var escapeData = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 var escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
-var escapeMarkdown = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_[\]|~#])/g, "\\$1").replace(/\r?\n/g, " ");
+var escapeMarkdown = (s) => String(s).replace(/\r\n|\r|\n|\u2028|\u2029/g, " ").replace(/:\/\//g, ":\u200B//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200B.`).replace(/@/g, "@\u200B").replace(/[!-/:-@[-`{-~]/g, (c) => c === "&" || c === "<" || c === ">" ? c : `\\${c}`).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 function input(name, env = process.env) {
   return (env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] ?? "").trim();
 }
@@ -11718,116 +11782,147 @@ function patterns(value2) {
 }
 function walk(root) {
   const out = [];
-  const stack = [""];
+  const base = Buffer.from(root);
+  const slash = Buffer.from("/");
+  const stack = [Buffer.alloc(0)];
   while (stack.length) {
     const rel = stack.pop();
     let entries;
     try {
-      entries = import_node_fs.default.readdirSync(import_node_path.default.join(root, rel), { withFileTypes: true });
+      entries = import_node_fs.default.readdirSync(rel.length ? Buffer.concat([base, slash, rel]) : base, { withFileTypes: true, encoding: "buffer" });
     } catch {
       continue;
     }
     for (const e of entries) {
-      const p = rel ? `${rel}/${e.name}` : e.name;
+      const raw = rel.length ? Buffer.concat([rel, slash, e.name]) : e.name;
       if (e.isSymbolicLink()) continue;
+      const name = raw.toString("utf8");
       if (e.isDirectory()) {
-        if (e.name !== ".git" && e.name !== "node_modules") stack.push(p);
-      } else if (e.isFile()) out.push(p);
+        const n = e.name.toString("utf8");
+        if (n !== ".git" && n !== "node_modules") stack.push(raw);
+      } else if (e.isFile()) out.push({ name, raw, odd: !Buffer.from(name, "utf8").equals(raw) });
     }
   }
-  return out.sort();
+  return out.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
-function select(files, globs) {
+var fullPath = (root, entry) => Buffer.concat([Buffer.from(root), Buffer.from("/"), entry.raw]);
+function select(entries, globs) {
   const take = globs.filter((g) => !g.startsWith("!")).map((g) => g.replace(/^\.\//, ""));
   const leave = globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1).replace(/^\.\//, ""));
-  return files.filter((f) => take.some((g) => import_node_path.default.posix.matchesGlob(f, g)) && !leave.some((g) => import_node_path.default.posix.matchesGlob(f, g)));
+  return entries.filter((e) => take.some((g) => import_node_path.default.posix.matchesGlob(e.name, g)) && !leave.some((g) => import_node_path.default.posix.matchesGlob(e.name, g)));
 }
 function chartOf(root, file) {
   const parts = file.split("/");
-  const base = parts.at(-1);
+  const has = (dir2) => import_node_fs.default.existsSync(import_node_path.default.join(root, dir2, "Chart.yaml"));
   const dir = parts.slice(0, -1).join("/");
-  if (/^(Chart\.ya?ml|Chart\.lock|values[^/]*\.ya?ml)$/.test(base) && import_node_fs.default.existsSync(import_node_path.default.join(root, dir, "Chart.yaml"))) return dir || ".";
+  if (/^(Chart\.ya?ml|Chart\.lock|values[^/]*\.ya?ml)$/.test(parts.at(-1)) && has(dir)) return dir || ".";
+  if (parts.length >= 2 && parts.at(-2) === "ci") {
+    const up = parts.slice(0, -2).join("/");
+    if (has(up)) return up || ".";
+  }
   for (let i = parts.length - 2; i >= 0; i--) {
     const up = parts.slice(0, i).join("/");
-    if (parts[i] === "templates" && import_node_fs.default.existsSync(import_node_path.default.join(root, up, "Chart.yaml"))) return up || ".";
+    if (parts[i] === "templates" && has(up)) return up || ".";
   }
   return null;
 }
 var KUSTOMIZATION = /(^|\/)(kustomization\.ya?ml|Kustomization)$/;
-function kustomizePatches(root, files) {
+function kustomizeInputs(doc) {
+  const paths = [];
+  const str2 = (v) => typeof v === "string" && v && !v.includes("\n");
+  const list2 = (v) => Array.isArray(v) ? v : [];
+  for (const p of list2(doc.patchesStrategicMerge)) if (str2(p)) paths.push(p);
+  for (const key of ["patches", "patchesJson6902", "replacements"]) for (const p of list2(doc[key])) {
+    if (str2(p)) paths.push(p);
+    else if (p && str2(p.path)) paths.push(p.path);
+  }
+  for (const key of ["configurations", "crds", "transformers", "generators", "validators"]) for (const p of list2(doc[key])) if (str2(p)) paths.push(p);
+  for (const key of ["configMapGenerator", "secretGenerator"]) for (const g of list2(doc[key])) {
+    for (const f of list2(g?.files)) if (str2(f)) paths.push(f.includes("=") ? f.slice(f.indexOf("=") + 1) : f);
+    for (const f of list2(g?.envs)) if (str2(f)) paths.push(f);
+    if (str2(g?.env)) paths.push(g.env);
+  }
+  if (doc.openapi && str2(doc.openapi.path)) paths.push(doc.openapi.path);
+  return paths;
+}
+function kustomizeOwners(root, matched) {
   const owner = /* @__PURE__ */ new Map();
-  for (const k of files.filter((f) => KUSTOMIZATION.test(f))) {
-    const dir = import_node_path.default.posix.dirname(k);
-    owner.set(k, dir);
+  for (const k of matched.filter((e) => KUSTOMIZATION.test(e.name) && !e.odd)) {
+    const dir = import_node_path.default.posix.dirname(k.name);
+    owner.set(k.name, k.name);
     let doc;
     try {
-      doc = yaml.load(import_node_fs.default.readFileSync(import_node_path.default.join(root, k), "utf8"));
+      const full = fullPath(root, k);
+      if (import_node_fs.default.statSync(full).size > MAX_BYTES) continue;
+      doc = yaml.load(import_node_fs.default.readFileSync(full, "utf8"));
     } catch {
       continue;
     }
     if (!doc || typeof doc !== "object") continue;
-    const listed = [];
-    for (const p of Array.isArray(doc.patchesStrategicMerge) ? doc.patchesStrategicMerge : []) if (typeof p === "string" && !p.includes("\n")) listed.push(p);
-    for (const key of ["patches", "patchesJson6902"]) for (const p of Array.isArray(doc[key]) ? doc[key] : []) {
-      if (typeof p === "string" && !p.includes("\n")) listed.push(p);
-      else if (p && typeof p.path === "string") listed.push(p.path);
-    }
-    for (const p of listed) {
+    for (const p of kustomizeInputs(doc)) {
       const full = import_node_path.default.posix.normalize(import_node_path.default.posix.join(dir === "." ? "" : dir, p));
-      if (!full.startsWith("../") && !import_node_path.default.posix.isAbsolute(full) && !owner.has(full)) owner.set(full, dir);
+      if (!full.startsWith("../") && full !== ".." && !import_node_path.default.posix.isAbsolute(full) && !/^[A-Za-z]:/.test(full) && !owner.has(full)) owner.set(full, k.name);
     }
   }
   return owner;
 }
-function checkFile(root, file, kind) {
-  const full = import_node_path.default.join(root, file);
-  const size = import_node_fs.default.statSync(full).size;
-  if (size > MAX_BYTES) return [{ level: "error", title: "File too large to check", text: `This file is ${Math.round(size / 1e3)} KB, more than this check reads. Split it into files of 500 KB or less.` }];
-  const text = import_node_fs.default.readFileSync(full, "utf8");
-  if (kind === "manifest" && !text.replace(/^\s*#.*$/gm, "").replace(/^\s*---\s*$/gm, "").trim()) return [{ level: "info", title: "No manifest in this file", text: "The file is empty, or holds only comments." }];
-  let result;
+var isEmpty = (text) => text.split("\n").every((l) => /^[ \t\r]*(#.*|---[ \t\r]*|\.\.\.[ \t\r]*)?$/.test(l));
+function checkFile(root, entry, kind) {
   try {
-    result = kind === "workflow" ? checkWorkflow(text) : checkManifests(text);
-  } catch {
-    result = { error: "The check couldn't finish on this file." };
+    if (entry.odd) return [{ level: "error", title: "Couldn't read this file", text: "Its name isn't valid UTF-8, so it can't be read or annotated under its own name. Rename it." }];
+    const full = fullPath(root, entry);
+    const size = import_node_fs.default.statSync(full).size;
+    if (size > MAX_BYTES) return [{ level: "error", title: "File too large to check", text: `This file is ${Math.round(size / 1e3)} KB, more than this check reads. Split it into files of 500 KB or less.` }];
+    const text = import_node_fs.default.readFileSync(full, "utf8");
+    if (kind === "manifest" && isEmpty(text)) return [{ level: "info", title: "No manifest in this file", text: "The file is empty, or holds only comments." }];
+    let result;
+    try {
+      result = kind === "workflow" ? checkWorkflow(text) : checkManifests(text);
+    } catch {
+      result = { error: "The check couldn't finish on this file." };
+    }
+    if (result.error) {
+      const hint = kind === "manifest" && /\{\{/.test(text) ? " If this is a template, such as a Helm chart, check its rendered output instead (helm template)." : "";
+      return [{ level: "error", title: "Couldn't check this file", text: reword(result.error) + hint }];
+    }
+    const lines = kind === "workflow" ? workflowLines(text) : manifestLines(text);
+    return result.findings.map((f) => ({ level: f.level, title: reword(f.title), text: reword(f.text), where: f.where, line: lines.get(f.where), cut: !!f.cut }));
+  } catch (e) {
+    return [{ level: "error", title: "Couldn't read this file", text: `Reading it failed (${e?.code || "an error"}).` }];
   }
-  if (result.error) {
-    const hint = kind === "manifest" && /\{\{/.test(text) ? " If this is a template, such as a Helm chart, check its rendered output instead (helm template)." : "";
-    return [{ level: "error", title: "Couldn't check this file", text: reword(result.error) + hint }];
-  }
-  const lines = kind === "workflow" ? workflowLines(text) : manifestLines(text);
-  return result.findings.map((f) => ({ level: f.level, title: reword(f.title), text: reword(f.text), where: f.where, line: lines.get(f.where) }));
 }
+var place = (f) => f.where && !NOWHERE.has(f.where) ? f.where : null;
 function annotation(file, f) {
   const props = [`file=${escapeProperty(file)}`];
   if (f.line) props.push(`line=${f.line}`);
-  const where = f.where && !/^(Workflow|Manifests)$/.test(f.where) ? ` (${f.where})` : "";
-  props.push(`title=${escapeProperty(`${LABEL[f.level]}: ${f.title}${where}`)}`);
+  props.push(`title=${escapeProperty(`${LABEL[f.level]}: ${f.title}${place(f) ? ` (${place(f)})` : ""}`)}`);
   return `::${COMMAND[f.level]} ${props.join(",")}::${escapeData(f.text)}`;
 }
-function summary(results, counts, failOn, failing) {
+var countWords = (counts) => LEVELS.filter((l) => counts[l]).map((l) => l === "warn" ? plural(counts[l], "warning", "warnings") : l === "error" ? plural(counts[l], "error", "errors") : `${counts[l]} ${l}`);
+function summary(results, counts, failOn, failing, notes = []) {
   const files = results.filter((r) => !r.skipped).length;
-  const total = LEVELS.reduce((n, l) => n + counts[l], 0);
-  const parts = LEVELS.filter((l) => counts[l]).map((l) => `${counts[l]} ${l === "warn" ? counts[l] === 1 ? "warning" : "warnings" : l === "error" ? counts[l] === 1 ? "error" : "errors" : l}`);
-  const head = [
-    "## Workflow and manifest check",
-    "",
-    `Checked ${files} ${files === 1 ? "file" : "files"}: ${total ? parts.join(", ") : "nothing found"}. ${failOn === "never" ? "Set not to fail." : `Fails on ${LABEL[failOn].toLowerCase()} and above${failing ? `, and ${failing} ${failing === 1 ? "finding is" : "findings are"} at that level.` : ", and nothing is at that level."}`}`,
-    ""
-  ];
-  let out = head.join("\n");
+  const parts = countWords(counts);
+  const verdict = failOn === "never" ? "Set not to fail." : `Fails on ${LABEL[failOn].toLowerCase()} and above, and ${failing ? `${plural(failing, "finding is", "findings are")} at or above that level.` : "nothing is at or above that level."}`;
+  let out = `## Workflow and manifest check
+
+Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}
+
+`;
+  for (const n of notes) out += `- ${escapeMarkdown(n)}
+`;
+  if (notes.length) out += "\n";
   for (const { file, kind, findings } of results) {
     if (!findings.length) continue;
     let block = `### ${escapeMarkdown(file)} (${kind})
 
 `;
     for (const f of findings) {
-      const at = [f.where && !/^(Workflow|Manifests)$/.test(f.where) ? escapeMarkdown(f.where) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ");
+      const at = [place(f) ? escapeMarkdown(place(f)) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ");
       block += `- **${LABEL[f.level]}**${at ? ` (${at})` : ""}: **${escapeMarkdown(f.title)}**. ${escapeMarkdown(f.text)}
 `;
     }
     block += "\n";
-    if (out.length + block.length > SUMMARY_LIMIT) {
+    if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
       out += "The rest of the findings are left out of this summary, which has a size limit. The annotations and the step's log list them.\n";
       break;
     }
@@ -11835,53 +11930,60 @@ function summary(results, counts, failOn, failing) {
   }
   return out;
 }
+var named = (names) => names.length <= 10 ? names.join(", ") : `${names.slice(0, 10).join(", ")} and ${names.length - 10} more`;
 function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const root = env.GITHUB_WORKSPACE || process.cwd();
-  const failOn = (input("fail-on", env) || "high").toLowerCase();
+  let failOn = (input("fail-on", env) || "high").toLowerCase();
+  if (failOn === "warning") failOn = "warn";
   if (![...LEVELS, "never"].includes(failOn)) {
     write(`::error title=Invalid fail-on::fail-on is ${escapeData(failOn)}. Use error, high, warn, info or never.
 `);
     return 1;
   }
   const annotate = !/^false$/i.test(input("annotations", env) || "true");
-  const raw = { workflow: env["INPUT_WORKFLOWS"] === void 0 ? ".github/workflows/*.yml\n.github/workflows/*.yaml" : input("workflows", env), manifest: input("manifests", env) };
-  const all = walk(root);
+  const raw = { workflow: input("workflows", env) || DEFAULT_WORKFLOWS, manifest: input("manifests", env) };
+  const globs = { workflow: patterns(raw.workflow), manifest: patterns(raw.manifest) };
+  const notes = [];
+  const warn = (title, text) => {
+    write(`::warning title=${escapeProperty(title)}::${escapeData(text)}
+`);
+    notes.push(`${title}: ${text}`);
+  };
+  if (!globs.workflow.length && !globs.manifest.length) warn("Nothing to check", "The workflows input is none and the manifests input is empty, so no file was checked.");
+  const all = globs.workflow.length || globs.manifest.length ? walk(root) : [];
   const results = [];
   for (const kind of ["workflow", "manifest"]) {
-    const globs = patterns(raw[kind]);
-    if (!globs.length) continue;
-    let files = select(all, globs);
-    if (!files.length) write(`::warning title=No ${kind} files matched::No file matched the ${kind}s input (${escapeData(globs.join(", "))}).
-`);
+    if (!globs[kind].length) continue;
+    let files = select(all, globs[kind]);
+    if (!files.length) warn(`No ${kind} files matched`, `No file matched the ${kind}s input (${globs[kind].join(", ")}).`);
     if (kind === "manifest") {
       const charts = /* @__PURE__ */ new Map();
-      files = files.filter((f) => {
-        const c = chartOf(root, f);
-        if (c !== null) charts.set(c, (charts.get(c) || 0) + 1);
+      files = files.filter((e) => {
+        const c = e.odd ? null : chartOf(root, e.name);
+        if (c !== null) charts.set(c, [...charts.get(c) || [], e.name]);
         return c === null;
       });
-      for (const [c, n] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `${n} ${n === 1 ? "file" : "files"} matched in this chart ${n === 1 ? "is one of its templates or its own settings, which are" : "are its templates or its own settings, which are"} only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] });
-      const owner = kustomizePatches(root, all);
+      for (const [c, names] of charts) results.push({ file: c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, skipped: true, findings: [{ level: "info", title: "A Helm chart, not checked", text: `Left out: ${named(names)}. A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead.` }] });
+      const owner = kustomizeOwners(root, files);
       const kusts = /* @__PURE__ */ new Map();
-      files = files.filter((f) => {
-        if (!owner.has(f)) return true;
-        const k = owner.get(f);
-        if (!kusts.has(k)) kusts.set(k, { n: 0, file: all.find((x) => KUSTOMIZATION.test(x) && import_node_path.default.posix.dirname(x) === k) });
-        kusts.get(k).n++;
+      files = files.filter((e) => {
+        if (!owner.has(e.name)) return true;
+        const k = owner.get(e.name);
+        kusts.set(k, [...kusts.get(k) || [], e.name]);
         return false;
       });
-      for (const [, { n, file }] of kusts) results.push({ file, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `${n} ${n === 1 ? "file" : "files"} matched here ${n === 1 ? "is" : "are"} this kustomization or the patches it lists, which kustomize builds into whole objects. Check the output of kustomize build for those. The resources it lists are checked as they are.` }] });
+      for (const [k, names] of kusts) results.push({ file: k, kind, skipped: true, findings: [{ level: "info", title: "A kustomization, not checked as is", text: `Left out: ${named(names)}. A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are.` }] });
     }
-    for (const file of files) results.push({ file, kind, findings: checkFile(root, file, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) });
+    for (const e of files) results.push({ file: e.name, kind, findings: checkFile(root, e, kind).sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) });
   }
   const counts = Object.fromEntries(LEVELS.map((l) => [l, 0]));
-  for (const r of results) for (const f of r.findings) counts[f.level]++;
+  for (const r of results) for (const f of r.findings) if (!f.cut) counts[f.level]++;
   const failing = failOn === "never" ? 0 : LEVELS.slice(0, LEVELS.indexOf(failOn) + 1).reduce((n, l) => n + counts[l], 0);
   if (annotate) {
     const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
     for (const [file, f] of flat) write(annotation(file, f) + "\n");
   }
-  if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing));
+  if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes));
   if (env.GITHUB_OUTPUT) import_node_fs.default.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}
 errors=${counts.error}
 high=${counts.high}
@@ -11890,10 +11992,10 @@ info=${counts.info}
 failing=${failing}
 `);
   const checked = results.filter((r) => !r.skipped).length;
-  write(`Checked ${checked} ${checked === 1 ? "file" : "files"}: ${counts.error} errors, ${counts.high} high, ${counts.warn} warnings, ${counts.info} info.
+  write(`Checked ${plural(checked, "file", "files")}: ${plural(counts.error, "error", "errors")}, ${counts.high} high, ${plural(counts.warn, "warning", "warnings")}, ${counts.info} info.
 `);
   if (failing) {
-    write(`::error title=Workflow and manifest check::${failing} ${failing === 1 ? "finding is" : "findings are"} at ${escapeData(failOn)} or above. The job summary lists them.
+    write(`::error title=Workflow and manifest check::${plural(failing, "finding is", "findings are")} at ${escapeData(failOn)} or above. The job summary lists them.
 `);
     return 1;
   }
@@ -11901,4 +12003,10 @@ failing=${failing}
 }
 
 // src/index.js
-process.exitCode = run();
+try {
+  process.exitCode = run();
+} catch (e) {
+  process.stdout.write(`::error title=Workflow and manifest check::The check stopped: ${escapeData(e?.message || e)}
+`);
+  process.exitCode = 1;
+}

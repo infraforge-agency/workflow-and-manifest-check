@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { annotation, escapeMarkdown, patterns, run, select, walk } from "../src/main.js"
+import { annotation, checkFile, escapeMarkdown, patterns, run, select, walk } from "../src/main.js"
 
 const ENGINE = fs.readFileSync(new URL("../src/engine/yamlCheck.js", import.meta.url), "utf8")
 const MAIN = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8")
@@ -126,10 +126,16 @@ test("a crafted step name can't start a workflow command of its own", () => {
 })
 
 test("the summary shows a file's text as text, never as HTML or Markdown", () => {
-  assert.equal(escapeMarkdown("<script>a|b</script> *x* `y`\nz"), "&lt;script&gt;a\\|b&lt;/script&gt; \\*x\\* \\`y\\` z")
+  assert.equal(escapeMarkdown("<script>a|b</script> *x* `y`\nz"), "&lt;script&gt;a\\|b&lt;\\/script&gt; \\*x\\* \\`y\\` z")
+  // a lone carriage return, a forged list and a link stay on one line, as text
+  const forged = escapeMarkdown("Build\r\r---\r\r1. visit https://evil.example/login or www.evil.example, mail a@evil.example")
+  assert.doesNotMatch(forged, /[\r\n]/)
+  assert.ok(forged.includes("\\-\\-\\-") && forged.includes("1\\. visit"), forged)
+  assert.doesNotMatch(forged, /https?:\/\//)
+  assert.ok(forged.includes("https\\:\u200B\\/\\/") && forged.includes("www\u200B\\.") && forged.includes("\\@\u200B"), forged)
   const r = go({ ".github/workflows/t.yml": TARGET.replace("name: Greet",'name: "<img src=x onerror=alert(1)> | **bold**"') })
   assert.doesNotMatch(r.summary, /<img/)
-  assert.match(r.summary, /&lt;img src=x onerror=alert\(1\)&gt; \\\| \\\*\\\*bold\\\*\\\*/)
+  assert.match(r.summary, /&lt;img src\\=x onerror\\=alert\\\(1\\\)&gt; \\\| \\\*\\\*bold\\\*\\\*/)
 })
 
 test("no match warns, none skips, and ! leaves files out", () => {
@@ -139,12 +145,31 @@ test("no match warns, none skips, and ! leaves files out", () => {
   const skipped = go({ "README.md": "x" }, { workflows: "none" })
   assert.doesNotMatch(skipped.log, /No workflow files matched/)
   assert.deepEqual(patterns("a/*.yml\n\n# note\n!a/x.yml\n"), ["a/*.yml", "!a/x.yml"])
-  assert.deepEqual(select(["a/x.yml", "a/y.yml"], ["a/*.yml", "!a/x.yml"]), ["a/y.yml"])
+  assert.deepEqual(select([{ name: "a/x.yml" }, { name: "a/y.yml" }], ["a/*.yml", "!a/x.yml"]).map((e) => e.name), ["a/y.yml"])
+  // nothing to check at all is said, not passed in silence
+  const nothing = go({ "README.md": "x" }, { workflows: "false" })
+  assert.match(nothing.log, /::warning title=Nothing to check::/)
+  assert.match(nothing.summary, /Nothing to check/)
+})
+
+test("an empty workflows input means the default, as an unset variable gives", () => {
+  const r = go({ ".github/workflows/t.yml": TARGET }, { workflows: "" })
+  assert.match(r.log, /Untrusted input in a run script/)
+  assert.equal(r.code, 1)
+})
+
+test("fail-on accepts warning for warn", () => {
+  const r = go({ ".github/workflows/c.yml": CLEAN.replace("permissions:\n  contents: read\n", "") }, { "fail-on": "Warning" })
+  assert.equal(r.code, 1)
+  assert.match(r.log, /No permissions/)
 })
 
 test("templates get a hint, and an empty manifest file is information", () => {
   const helm = go({ "chart/Chart.yaml": "name: c\n", "chart/templates/d.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ .Release.Name }}\n" }, { workflows: "none", manifests: "chart/**/*.yaml" })
-  assert.match(helm.log, /::notice file=chart\/Chart\.yaml,title=Info%3A A Helm chart%2C not checked::2 files matched in this chart.*helm template/)
+  assert.match(helm.log, /::notice file=chart\/Chart\.yaml,title=Info%3A A Helm chart%2C not checked::Left out: chart\/Chart\.yaml, chart\/templates\/d\.yaml\..*helm template/)
+  const ci = go({ "charts/app/Chart.yaml": "name: app\n", "charts/app/ci/default-values.yaml": "replicas: 2\n" }, { workflows: "none", manifests: "charts/**/*.yaml" })
+  assert.equal(ci.code, 0, ci.log)
+  assert.match(ci.log, /Left out: charts\/app\/Chart\.yaml, charts\/app\/ci\/default-values\.yaml\./)
   assert.doesNotMatch(helm.log, /file=chart\/templates/)
   assert.equal(helm.code, 0)
   const broken = go({ "k8s/t.yaml": "metadata:\n  labels: {{ include \"x\" . }}\n  name: [\n" }, { workflows: "none", manifests: "k8s/*.yaml" })
@@ -162,9 +187,104 @@ test("a kustomization and the patches it lists get one note, and its resources a
     "app/more.yaml": "kind: Deployment\n",
     "app/deploy.yaml": REMOVED,
   }, { workflows: "none", manifests: "app/**/*.yaml" })
-  assert.match(r.log, /::notice file=app\/kustomization\.yaml,title=Info%3A A kustomization%2C not checked as is::4 files matched here are this kustomization or the patches it lists/)
+  assert.match(r.log, /::notice file=app\/kustomization\.yaml,title=Info%3A A kustomization%2C not checked as is::Left out: app\/kustomization\.yaml, app\/more\.yaml, app\/overlays\/old\.yaml, app\/patch\.yaml\./)
   assert.doesNotMatch(r.log, /file=app\/(patch|more|overlays\/old)\.yaml/)
   assert.match(r.log, /file=app\/deploy\.yaml,line=6,/)
+})
+
+test("a kustomization's generator files and configurations are left out, and one outside the patterns hides nothing", () => {
+  const r = go({
+    "config/kustomization.yaml": "resources:\n  - deploy.yaml\nconfigurations:\n  - kustomizeconfig.yaml\nconfigMapGenerator:\n  - name: c\n    files:\n      - conf=manager_config.yaml\n",
+    "config/kustomizeconfig.yaml": "nameReference:\n  - kind: Service\n",
+    "config/manager_config.yaml": "health:\n  port: 8081\n",
+    "config/deploy.yaml": REMOVED,
+  }, { workflows: "none", manifests: "config/**/*.yaml" })
+  assert.match(r.log, /Left out: config\/kustomization\.yaml, config\/kustomizeconfig\.yaml, config\/manager_config\.yaml\./)
+  assert.doesNotMatch(r.log, /No apiVersion/)
+  const outside = go({
+    "kustomization.yaml": "patches:\n  - path: k8s/evil.yaml\n",
+    "k8s/evil.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: evil\nspec:\n  containers:\n    - name: c\n      image: busybox:1.36\n      securityContext:\n        privileged: true\n",
+  }, { workflows: "none", manifests: "k8s/*.yaml" })
+  assert.match(outside.log, /file=k8s\/evil\.yaml.*privileged/)
+  assert.equal(outside.code, 1)
+})
+
+test("a name two steps or objects share gets no line, and empty documents don't shift the numbering", () => {
+  const twice = `on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Setup
+        run: echo one
+      - name: Setup
+        uses: someone/thing@v1
+`
+  const r = go({ ".github/workflows/t.yml": twice })
+  const line = r.log.split("\n").find((l) => l.includes("someone/thing@v1 is pinned"))
+  assert.ok(line, r.log)
+  assert.doesNotMatch(line, /,line=/)
+  const ns = (n, priv) => `apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  namespace: ${n}\nspec:\n  containers:\n    - name: c\n      image: busybox:1.36\n${priv ? "      securityContext:\n        privileged: true\n" : ""}`
+  const two = go({ "k8s/p.yaml": `${ns("staging", false)}---\n${ns("prod", true)}` }, { workflows: "none", manifests: "k8s/*.yaml" })
+  const priv = two.log.split("\n").find((l) => /privileged/.test(l) && l.startsWith("::error"))
+  assert.ok(priv, two.log)
+  assert.doesNotMatch(priv, /,line=/)
+  const docs = go({ "k8s/s.yaml": "---\n---\njust a string\n---\nanother string\n" }, { workflows: "none", manifests: "k8s/*.yaml" })
+  assert.match(docs.log, /,line=3,title=Error%3A Not a Kubernetes object \(Document 1\)/)
+  assert.match(docs.log, /,line=5,title=Error%3A Not a Kubernetes object \(Document 2\)/)
+})
+
+test("an alias elsewhere in a job keeps its lines, and a merge key in a step drops only the steps' lines", () => {
+  const wf = `on: push
+permissions:
+  contents: read
+x-base: &base
+  name: Fetch
+  uses: someone/fetch@v1
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    concurrency: &group release
+    steps:
+      - run: echo a
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: *group
+    steps:
+      - <<: *base
+      - name: Fetch
+        uses: other/fetch@v1
+`
+  const r = go({ ".github/workflows/t.yml": wf })
+  const a = r.log.split("\n").find((l) => l.includes("No timeout-minutes (Job a)"))
+  assert.match(a || "", /,line=8,/, r.log)
+  const step = r.log.split("\n").find((l) => l.includes("other/fetch@v1 is pinned"))
+  assert.ok(step, r.log)
+  assert.doesNotMatch(step, /,line=/)
+})
+
+test("a large file of blank lines is read quickly", () => {
+  const t = Date.now()
+  const r = go({ "k8s/blank.yaml": "\n".repeat(1_900_000) }, { workflows: "none", manifests: "k8s/*.yaml" })
+  assert.ok(Date.now() - t < 5000, `took ${Date.now() - t} ms`)
+  assert.match(r.log, /No manifest in this file/)
+})
+
+test("a file that can't be read is reported, and the run goes on", () => {
+  assert.match(JSON.stringify(checkFile(os.tmpdir(), { name: "gone.yaml", raw: Buffer.from("no-such-dir-wmc/gone.yaml"), odd: false }, "manifest")), /Couldn't read this file.*ENOENT/)
+  assert.match(JSON.stringify(checkFile(os.tmpdir(), { name: "a�.yaml", raw: Buffer.from([0x61, 0xff]), odd: true }, "manifest")), /isn't valid UTF-8/)
+})
+
+test("the note that a file's findings were cut at 300 isn't counted as a finding", () => {
+  const many = Array.from({ length: 400 }, (_, i) => `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c${i}\ndata:\n  a: 1\n`).join("---\n")
+  const r = go({ "k8s/many.yaml": many }, { workflows: "none", manifests: "k8s/*.yaml" })
+  assert.equal(r.outputs.info, "0", JSON.stringify(r.outputs))
+  assert.equal(r.outputs.findings, r.outputs.errors)
+  assert.match(r.log, /Showing 299 of 400 findings/)
 })
 
 test("annotations can be turned off, and the summary still lists every finding", () => {
@@ -175,7 +295,7 @@ test("annotations can be turned off, and the summary still lists every finding",
 
 test("walk leaves out .git, node_modules and links", () => {
   const root = repo({ "a.yml": "", ".git/config.yml": "", "node_modules/p/x.yml": "", "d/b.yml": "" })
-  assert.deepEqual(walk(root), ["a.yml", "d/b.yml"])
+  assert.deepEqual(walk(root).map((e) => e.name), ["a.yml", "d/b.yml"])
 })
 
 test("the messages reworded for a log are still in the engine as written", () => {
