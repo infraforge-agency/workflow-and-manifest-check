@@ -170,10 +170,10 @@ test("fail-on accepts warning for warn", () => {
 
 test("templates get a hint, and an empty manifest file is information", () => {
   const helm = go({ "chart/Chart.yaml": "name: c\n", "chart/templates/d.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ .Release.Name }}\n" }, { workflows: "none", manifests: "chart/**/*.yaml" })
-  assert.match(helm.log, /::notice file=chart\/Chart\.yaml,title=Info%3A A Helm chart%2C not checked::2 files left out, each named in the job summary: chart\/Chart\.yaml, chart\/templates\/d\.yaml\..*helm template/)
+  assert.match(helm.log, /::notice file=chart\/Chart\.yaml,title=Info%3A A Helm chart%2C not checked::2 files left out: chart\/Chart\.yaml, chart\/templates\/d\.yaml\. The job summary lists them.*helm template/)
   const ci = go({ "charts/app/Chart.yaml": "name: app\n", "charts/app/ci/default-values.yaml": "replicas: 2\n" }, { workflows: "none", manifests: "charts/**/*.yaml" })
   assert.equal(ci.code, 0, ci.log)
-  assert.match(ci.log, /job summary: charts\/app\/Chart\.yaml, charts\/app\/ci\/default-values\.yaml\./)
+  assert.match(ci.log, /left out: charts\/app\/Chart\.yaml, charts\/app\/ci\/default-values\.yaml\./)
   assert.doesNotMatch(helm.log, /file=chart\/templates/)
   assert.equal(helm.code, 0)
   const broken = go({ "k8s/t.yaml": "metadata:\n  labels: {{ include \"x\" . }}\n  name: [\n" }, { workflows: "none", manifests: "k8s/*.yaml" })
@@ -191,7 +191,7 @@ test("a kustomization and the patches it lists get one note, and its resources a
     "app/more.yaml": "kind: Deployment\n",
     "app/deploy.yaml": REMOVED,
   }, { workflows: "none", manifests: "app/**/*.yaml" })
-  assert.match(r.log, /::notice file=app\/kustomization\.yaml,title=Info%3A A kustomization%2C not checked as is::4 files left out, each named in the job summary: app\/kustomization\.yaml, app\/more\.yaml, app\/overlays\/old\.yaml, app\/patch\.yaml\./)
+  assert.match(r.log, /::notice file=app\/kustomization\.yaml,title=Info%3A A kustomization%2C not checked as is::4 files left out: app\/kustomization\.yaml, app\/more\.yaml, app\/overlays\/old\.yaml, app\/patch\.yaml\./)
   assert.doesNotMatch(r.log, /file=app\/(patch|more|overlays\/old)\.yaml/)
   assert.match(r.log, /file=app\/deploy\.yaml,line=6,/)
 })
@@ -203,7 +203,7 @@ test("a kustomization's generator files and configurations are left out, and one
     "config/manager_config.yaml": "health:\n  port: 8081\n",
     "config/deploy.yaml": REMOVED,
   }, { workflows: "none", manifests: "config/**/*.yaml" })
-  assert.match(r.log, /job summary: config\/kustomization\.yaml, config\/kustomizeconfig\.yaml, config\/manager_config\.yaml\./)
+  assert.match(r.log, /left out: config\/kustomization\.yaml, config\/kustomizeconfig\.yaml, config\/manager_config\.yaml\./)
   assert.doesNotMatch(r.log, /No apiVersion/)
   const outside = go({
     "kustomization.yaml": "patches:\n  - path: k8s/evil.yaml\n",
@@ -289,7 +289,7 @@ test("the summary names every left-out file on its own line, and the annotation 
   assert.match(r.summary, /^  - k8s\\\/p299\\\.yaml$/m)
   const note = r.log.split("\n").find((l) => l.includes("A kustomization"))
   assert.ok(note && note.length < 4096, String(note?.length))
-  assert.match(note, /302 files left out, each named in the job summary\. A kustomization/)
+  assert.match(note, /302 files left out\. The job summary lists them, up to its size limit\. A kustomization/)
 })
 
 test("a comment holding a line separator is still only a comment, and numbers the readers read apart give no line", () => {
@@ -302,6 +302,21 @@ test("a comment holding a line separator is still only a comment, and numbers th
   assert.doesNotMatch(finding, /,line=/)
 })
 
+test("400 charts keep the summary under GitHub's 1 MiB, findings first, and say what they couldn't name", () => {
+  const files = { "k8s/zz-real.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: real\nspec:\n  hostNetwork: true\n  containers:\n    - name: c\n      image: busybox:1.36\n" }
+  for (let c = 0; c < 400; c++) {
+    files[`k8s/c${c}/Chart.yaml`] = "name: c\n"
+    for (let t = 0; t < 10; t++) files[`k8s/c${c}/templates/${"t".repeat(140)}${t}.yaml`] = "kind: x\n"
+  }
+  const r = go(files, { workflows: "none", manifests: "k8s/**/*.yaml" })
+  assert.ok(Buffer.byteLength(r.summary) < 1024 * 1024, String(Buffer.byteLength(r.summary)))
+  assert.match(r.summary, /### k8s\\\/zz\\-real\\\.yaml/)
+  assert.match(r.summary, /hostNetwork/)
+  assert.match(r.summary, /files that a chart or a kustomization left out aren't named in this summary/)
+  assert.match(r.log, /::warning title=Files left out and not named::\d+ files that a chart/)
+  assert.match(r.log, /The job summary lists them\.$/m)
+})
+
 test("helm values files a kustomization names are left out with it", () => {
   const r = go({
     "app/kustomization.yaml": "helmCharts:\n  - name: redis\n    valuesFile: redis-values.yaml\n    additionalValuesFiles:\n      - more-values.yaml\n",
@@ -309,7 +324,7 @@ test("helm values files a kustomization names are left out with it", () => {
     "app/more-values.yaml": "auth:\n  enabled: false\n",
   }, { workflows: "none", manifests: "app/*.yaml" })
   assert.equal(r.code, 0, r.log)
-  assert.match(r.log, /job summary: app\/kustomization\.yaml, app\/more-values\.yaml, app\/redis-values\.yaml\./)
+  assert.match(r.log, /left out: app\/kustomization\.yaml, app\/more-values\.yaml, app\/redis-values\.yaml\./)
 })
 
 test("comment-only files with Windows or old Mac line endings are information, not errors", () => {
@@ -326,7 +341,7 @@ test("one file too large for the summary leaves the others in it, and with annot
   const long = `apiVersion: v1\nkind: Pod\nmetadata:\n  name: a${"p".repeat(1900)}\nspec:\n  containers:\n${Array.from({ length: 60 }, (_, i) => `    - name: c${i}${"x".repeat(1900)}\n      image: busybox\n`).join("")}`
   const real = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: b\nspec:\n  hostNetwork: true\n  containers:\n    - name: c\n      image: busybox:1.36\n"
   const r = go({ "k8s/a-first.yaml": long, "k8s/b-real.yaml": real }, { workflows: "none", manifests: "k8s/*.yaml", annotations: "false" })
-  assert.match(r.summary, /findings for k8s\\\/a\\-first\\\.yaml are left out of this summary/)
+  assert.match(r.summary, /The findings for 1 file are left out of this summary, which has a size limit: k8s\\\/a\\-first\\\.yaml\./)
   assert.match(r.summary, /### k8s\\\/b\\-real\\\.yaml/)
   assert.match(r.summary, /hostNetwork/)
   assert.ok(Buffer.byteLength(r.summary) < 1024 * 1024)

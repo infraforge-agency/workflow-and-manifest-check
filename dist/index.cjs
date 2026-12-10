@@ -11919,34 +11919,25 @@ function summary(results, counts, failOn, failing, notes = []) {
   const files = results.filter((r) => !r.skipped).length;
   const parts = countWords(counts);
   const verdict = failOn === "never" ? "Set not to fail." : `Fails on ${LABEL[failOn].toLowerCase()} and above, and ${failing ? `${plural(failing, "finding is", "findings are")} at or above that level.` : "nothing is at or above that level."}`;
-  let out = `## Workflow and manifest check
+  let out = "";
+  let bytes = 0;
+  const fits = (s) => bytes + Buffer.byteLength(s) <= SUMMARY_BYTES;
+  const add = (s) => {
+    out += s;
+    bytes += Buffer.byteLength(s);
+  };
+  add(`## Workflow and manifest check
 
 Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}
 
-`;
-  for (const n of notes) out += `- ${escapeMarkdown(n)}
-`;
-  if (notes.length) out += "\n";
-  for (const { file, kind, findings, files: left } of results.filter((r) => r.skipped)) {
-    out += `### ${escapeMarkdown(file)} (${kind})
-
-- **Info**: **${escapeMarkdown(findings[0].title)}**. ${escapeMarkdown(findings[0].text)}
-`;
-    for (const [i, name] of left.entries()) {
-      const line = `  - ${escapeMarkdown(name)}
-`;
-      if (Buffer.byteLength(out) + Buffer.byteLength(line) > SUMMARY_BYTES) {
-        out += `  - and ${left.length - i} more, which this summary has no room for
-`;
-        break;
-      }
-      out += line;
-    }
-    out += "\n";
-  }
+`);
+  for (const n of notes) add(`- ${clip(escapeMarkdown(n))}
+`);
+  if (notes.length) add("\n");
+  const omitted = [];
   for (const { file, kind, findings, skipped } of results) {
     if (skipped || !findings.length) continue;
-    let block = `### ${escapeMarkdown(file)} (${kind})
+    let block = `### ${clip(escapeMarkdown(file))} (${kind})
 
 `;
     for (const f of findings) {
@@ -11955,19 +11946,43 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
 `;
     }
     block += "\n";
-    if (Buffer.byteLength(out) + Buffer.byteLength(block) > SUMMARY_BYTES) {
-      const line = `- The ${plural(findings.length, "finding", "findings")} for ${clip(escapeMarkdown(file))} are left out of this summary, which has a size limit. Check the file in smaller parts to see them here.
+    if (fits(block)) add(block);
+    else omitted.push(file);
+  }
+  let unnamed = 0;
+  for (const { file, kind, findings, files: left } of results.filter((r) => r.skipped)) {
+    const head = `### ${clip(escapeMarkdown(file))} (${kind})
+
+- **Info**: **${escapeMarkdown(findings[0].title)}**. ${clip(escapeMarkdown(findings[0].text))}
 `;
-      if (Buffer.byteLength(out) + Buffer.byteLength(line) <= SUMMARY_BYTES + 5e4) out += line;
+    if (!fits(head)) {
+      unnamed += left.length;
       continue;
     }
-    out += block;
+    add(head);
+    for (let i = 0; i < left.length; i++) {
+      const line = `  - ${escapeMarkdown(left[i])}
+`;
+      if (!fits(line)) {
+        unnamed += left.length - i;
+        break;
+      }
+      add(line);
+    }
+    if (fits("\n")) add("\n");
   }
-  return out;
+  if (omitted.length) {
+    const list2 = omitted.map((f) => clip(escapeMarkdown(f))).join(", ");
+    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list2.length <= 2e3 ? `: ${list2}` : ""}. Check those files in smaller parts.
+`);
+  }
+  if (unnamed) add(`- ${plural(unnamed, "file", "files")} that a chart or a kustomization left out ${unnamed === 1 ? "isn't" : "aren't"} named in this summary, which has no room for them.
+`);
+  return { text: out, omitted: omitted.length, unnamed };
 }
 function leftOut(file, kind, title, names, reason) {
   const list2 = names.join(", ");
-  const text = `${plural(names.length, "file", "files")} left out, each named in the job summary${list2.length <= 3e3 ? `: ${list2}` : ""}. ${reason}`;
+  const text = `${plural(names.length, "file", "files")} left out${list2.length <= 3e3 ? `: ${list2}` : ""}. The job summary lists them, up to its size limit. ${reason}`;
   return { file, kind, skipped: true, files: names, findings: [{ level: "info", title, text }] };
 }
 function run(env = process.env, write = (s) => process.stdout.write(s)) {
@@ -11999,7 +12014,10 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
       const charts = /* @__PURE__ */ new Map();
       files = files.filter((e) => {
         const c = e.odd ? null : chartOf(root, e.name);
-        if (c !== null) charts.set(c, [...charts.get(c) || [], e.name]);
+        if (c !== null) {
+          if (!charts.has(c)) charts.set(c, []);
+          charts.get(c).push(e.name);
+        }
         return c === null;
       });
       for (const [c, names] of charts) results.push(leftOut(c === "." ? "Chart.yaml" : `${c}/Chart.yaml`, kind, "A Helm chart, not checked", names, "A chart's templates and its own settings are only Kubernetes YAML once the chart is rendered. Check the output of helm template instead."));
@@ -12008,7 +12026,8 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
       files = files.filter((e) => {
         if (!owner.has(e.name)) return true;
         const k = owner.get(e.name);
-        kusts.set(k, [...kusts.get(k) || [], e.name]);
+        if (!kusts.has(k)) kusts.set(k, []);
+        kusts.get(k).push(e.name);
         return false;
       });
       for (const [k, names] of kusts) results.push(leftOut(k, kind, "A kustomization, not checked as is", names, "A kustomization and the patches and inputs it lists are built into whole objects by kustomize, so check the output of kustomize build for those. The resources it lists are checked as they are."));
@@ -12022,7 +12041,8 @@ function run(env = process.env, write = (s) => process.stdout.write(s)) {
     const flat = results.flatMap((r) => r.findings.map((f) => [r.file, f])).sort((a, b) => LEVELS.indexOf(a[1].level) - LEVELS.indexOf(b[1].level));
     for (const [file, f] of flat) write(annotation(file, f) + "\n");
   }
-  if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, summary(results, counts, failOn, failing, notes));
+  const sum = summary(results, counts, failOn, failing, notes);
+  if (env.GITHUB_STEP_SUMMARY) import_node_fs.default.appendFileSync(env.GITHUB_STEP_SUMMARY, sum.text);
   if (env.GITHUB_OUTPUT) import_node_fs.default.appendFileSync(env.GITHUB_OUTPUT, `findings=${LEVELS.reduce((n, l) => n + counts[l], 0)}
 errors=${counts.error}
 high=${counts.high}
@@ -12030,11 +12050,14 @@ warnings=${counts.warn}
 info=${counts.info}
 failing=${failing}
 `);
+  if (sum.unnamed) write(`::warning title=Files left out and not named::${plural(sum.unnamed, "file", "files")} that a chart or a kustomization left out ${sum.unnamed === 1 ? "isn't" : "aren't"} named in the job summary, which has no room for them. Check fewer files at a time.
+`);
   const checked = results.filter((r) => !r.skipped).length;
   write(`Checked ${plural(checked, "file", "files")}: ${plural(counts.error, "error", "errors")}, ${counts.high} high, ${plural(counts.warn, "warning", "warnings")}, ${counts.info} info.
 `);
   if (failing) {
-    write(`::error title=Workflow and manifest check::${plural(failing, "finding is", "findings are")} at ${escapeData(failOn)} or above. The job summary lists them.
+    const where = sum.omitted ? "The job summary was cut for its size, so it doesn't list them all." : "The job summary lists them.";
+    write(`::error title=Workflow and manifest check::${plural(failing, "finding is", "findings are")} at ${escapeData(failOn)} or above. ${where}
 `);
     return 1;
   }

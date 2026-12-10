@@ -67,7 +67,7 @@ Patterns match paths from the workspace folder (`GITHUB_WORKSPACE`). If `actions
 | Warning | Worth fixing | warning annotation |
 | Info | Good practice, or something to read | notice |
 
-Annotations are written most serious first. GitHub shows a limited number of annotations for each step, and the job summary lists the findings in full, up to its own size limit: a file whose findings don't fit is named there instead, and very long names and messages are cut short.
+Annotations are written most serious first. GitHub shows a limited number of annotations for each step, and the job summary lists the findings in full, up to its own size limit: files whose findings don't fit are named at its end instead, and very long names and messages are cut short.
 
 ## Outputs
 
@@ -77,7 +77,7 @@ Annotations are written most serious first. GitHub shows a limited number of ann
 
 A Helm chart's templates and its own files (`Chart.yaml`, `values*.yaml`, and test values under `ci/`) aren't Kubernetes YAML until the chart is rendered, so they are left out. A kustomization the patterns match is left out the same way, with the patches, generator files, configurations, Helm values files and other inputs it lists, and the resources it lists are checked as they are. A kustomization file named `Kustomization`, with no extension, needs a pattern of its own, such as `k8s/**/Kustomization`.
 
-The job summary lists each chart and kustomization with every file it left out, each on its own line, so a pull request that adds a `Chart.yaml` or a kustomization to leave a file out shows up there.
+The job summary lists each chart and kustomization with every file it left out, each on its own line, after the findings, so a pull request that adds a `Chart.yaml` or a kustomization to leave a file out shows up there. If the summary runs out of room, it says how many left-out files it couldn't name, and a warning in the log says the same.
 
 To check what will be applied, render it in an earlier step (`helm template` or `kustomize build`) to a file, and point `manifests` at that file.
 
