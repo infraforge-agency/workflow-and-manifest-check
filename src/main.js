@@ -210,9 +210,12 @@ export function summary(results, counts, failOn, failing, notes = []) {
   add(`## Workflow and manifest check\n\nChecked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}\n\n`)
   for (const n of notes) add(`- ${clip(escapeMarkdown(n))}\n`)
   if (notes.length) add("\n")
-  // the findings first, the files with the most serious findings ahead of the rest, so they are the last to be cut:
-  // a file whose findings don't fit is named at the end, and the files after it still get theirs
+  // the findings first, the files with the most serious findings ahead of the rest, so they are cut only when their
+  // own findings don't fit: a file whose findings don't fit is named at the end, and the files after it still get
+  // theirs
   const omitted = []
+  let omittedFailing = 0
+  const failsAt = failOn === "never" ? -1 : LEVELS.indexOf(failOn)
   const worst = (r) => Math.min(...r.findings.map((f) => LEVELS.indexOf(f.level)))
   const ordered = results.filter((r) => !r.skipped && r.findings.length).map((r) => [worst(r), r]).sort((a, b) => a[0] - b[0]).map(([, r]) => r)
   for (const { file, kind, findings } of ordered) {
@@ -223,7 +226,10 @@ export function summary(results, counts, failOn, failing, notes = []) {
     }
     block += "\n"
     if (fits(block)) add(block)
-    else omitted.push(file)
+    else {
+      omitted.push(file)
+      omittedFailing += findings.filter((f) => !f.cut && LEVELS.indexOf(f.level) <= failsAt).length
+    }
   }
   // then each chart and kustomization, with every file it left out on a line of its own, as far as there is room
   let unnamed = 0
@@ -250,17 +256,18 @@ export function summary(results, counts, failOn, failing, notes = []) {
     const names = []
     let length = 0
     for (const f of omitted) {
-      const n = clip(escapeMarkdown(f))
+      const e = escapeMarkdown(f)
+      const n = e.length > 300 ? `${e.slice(0, 300)} (cut)` : e
       if (length + n.length > 2000) break
       names.push(n)
       length += n.length + 2
     }
     const rest = omitted.length - names.length
     const list = names.length ? `: ${names.join(", ")}${rest ? ` and ${rest} more` : ""}` : ""
-    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list}. Check those files in smaller parts.\n`)
+    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list}. Check ${omitted.length === 1 ? "that file" : "those files"} in smaller parts.\n`)
   }
   if (unnamed) add(`- ${plural(unnamed, "file", "files")} that a chart or a kustomization left out ${unnamed === 1 ? "isn't" : "aren't"} named in this summary, which has no room for them.\n`)
-  return { text: out, omitted: omitted.length, unnamed }
+  return { text: out, omitted: omitted.length, omittedFailing, unnamed }
 }
 
 // a note for a chart or a kustomization: its annotation names the files only while it stays well under GitHub's
@@ -342,7 +349,7 @@ export function run(env = process.env, write = (s) => process.stdout.write(s)) {
   const checked = results.filter((r) => !r.skipped).length
   write(`Checked ${plural(checked, "file", "files")}: ${plural(counts.error, "error", "errors")}, ${counts.high} high, ${plural(counts.warn, "warning", "warnings")}, ${counts.info} info.\n`)
   if (failing) {
-    const where = sum.omitted ? "The job summary was cut for its size, so it doesn't list them all." : "The job summary lists them."
+    const where = sum.omittedFailing ? "The job summary was cut for its size, so it doesn't list them all." : sum.omitted ? "The job summary lists them, though it was cut for its size." : "The job summary lists them."
     write(`::error title=Workflow and manifest check::${plural(failing, "finding is", "findings are")} at ${escapeData(failOn)} or above. ${where}\n`)
     return 1
   }

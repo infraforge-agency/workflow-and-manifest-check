@@ -327,6 +327,17 @@ test("the summary puts the most serious files first, and names the files that do
   assert.match(s.text, new RegExp(`The findings for ${s.omitted} files are left out of this summary, which has a size limit: k8s.* and \\d+ more\\. Check those files in smaller parts\\.`))
 })
 
+test("a very long omitted name is cut but still named, and a cut of only lower findings isn't called a missing failure", () => {
+  const filler = Array.from({ length: 450 }, (_, i) => ({ file: `k8s/h${i}.yaml`, kind: "manifest", findings: [{ level: "high", title: "T", text: "x".repeat(2000) }] }))
+  const longName = `k8s/${"d".repeat(2400)}.yaml`
+  const s = summary([...filler, { file: longName, kind: "manifest", findings: [{ level: "info", title: "T", text: "y".repeat(2000) }] }], { error: 0, high: 450, warn: 0, info: 1 }, "high", 450, [])
+  assert.ok(s.omitted >= 1)
+  assert.match(s.text, /left out of this summary, which has a size limit: k8s\\\/d{300} \(cut\)/)
+  const lowOnly = summary([{ file: "k8s/a.yaml", kind: "manifest", findings: [{ level: "high", title: "T", text: "z" }] }, ...Array.from({ length: 500 }, (_, i) => ({ file: `k8s/i${i}.yaml`, kind: "manifest", findings: [{ level: "info", title: "T", text: "x".repeat(2000) }] }))], { error: 0, high: 1, warn: 0, info: 500 }, "high", 1, [])
+  assert.ok(lowOnly.omitted > 0)
+  assert.equal(lowOnly.omittedFailing, 0)
+})
+
 test("helm values files a kustomization names are left out with it", () => {
   const r = go({
     "app/kustomization.yaml": "helmCharts:\n  - name: redis\n    valuesFile: redis-values.yaml\n    additionalValuesFiles:\n      - more-values.yaml\n",

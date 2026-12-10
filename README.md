@@ -67,7 +67,7 @@ Patterns match paths from the workspace folder (`GITHUB_WORKSPACE`). If `actions
 | Warning | Worth fixing | warning annotation |
 | Info | Good practice, or something to read | notice |
 
-Annotations are written most serious first. GitHub shows a limited number of annotations for each step, and the job summary lists the findings in full, up to its own size limit. Files with errors or high findings come first, so they are the last to be cut. Files whose findings don't fit are named at its end instead, as many as 2,000 characters hold, and the rest are counted. Very long names and messages are cut short.
+Annotations are written most serious first. GitHub shows a limited number of annotations for each step, and the job summary lists the findings in full, up to its own size limit. Files with errors or high findings go in first, so they are cut only when their own findings don't fit. Files whose findings don't fit are named at its end instead, as many as 2,000 characters hold, and the rest are counted. Very long names and messages are cut short.
 
 ## Outputs
 
