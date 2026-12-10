@@ -1,0 +1,4 @@
+Workflow and Manifest Check
+Copyright 2026 InfraForge
+
+This product bundles js-yaml (MIT) and yaml (ISC) in dist/index.cjs. Their licences are in dist/licenses.txt.

@@ -1,0 +1,41 @@
+name: InfraForge Workflow and Manifest Check
+description: Checks GitHub Actions workflows and Kubernetes manifests for security and correctness problems on every pull request, without sending anything anywhere.
+author: InfraForge
+branding:
+  icon: shield
+  color: green
+inputs:
+  workflows:
+    description: Glob patterns for the workflow files to check, one per line. A line starting with ! leaves files out. Set it to none to skip workflows.
+    required: false
+    default: |
+      .github/workflows/*.yml
+      .github/workflows/*.yaml
+  manifests:
+    description: Glob patterns for the Kubernetes manifest files to check, one per line, such as k8s/**/*.yaml. A line starting with ! leaves files out. Empty by default, which skips manifests.
+    required: false
+    default: ""
+  fail-on:
+    description: The lowest level that fails the step, one of error, high, warn, info or never.
+    required: false
+    default: high
+  annotations:
+    description: Whether to annotate the findings on the files (true or false). The job summary lists every finding either way.
+    required: false
+    default: "true"
+outputs:
+  findings:
+    description: How many findings there are in all.
+  errors:
+    description: How many findings are errors, things GitHub or the Kubernetes API server refuses.
+  high:
+    description: How many findings are high, security problems and things that break.
+  warnings:
+    description: How many findings are warnings.
+  info:
+    description: How many findings are information.
+  failing:
+    description: How many findings are at the fail-on level or above.
+runs:
+  using: node24
+  main: dist/index.cjs
