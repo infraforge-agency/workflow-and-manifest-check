@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { annotation, checkFile, escapeMarkdown, patterns, run, select, walk } from "../src/main.js"
+import { annotation, checkFile, escapeMarkdown, patterns, run, select, summary, walk } from "../src/main.js"
 
 const ENGINE = fs.readFileSync(new URL("../src/engine/yamlCheck.js", import.meta.url), "utf8")
 const MAIN = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8")
@@ -315,6 +315,16 @@ test("400 charts keep the summary under GitHub's 1 MiB, findings first, and say 
   assert.match(r.summary, /files that a chart or a kustomization left out aren't named in this summary/)
   assert.match(r.log, /::warning title=Files left out and not named::\d+ files that a chart/)
   assert.match(r.log, /The job summary lists them\.$/m)
+})
+
+test("the summary puts the most serious files first, and names the files that don't fit as far as it can", () => {
+  const big = (i, level) => ({ file: `k8s/f${String(i).padStart(4, "0")}-${"n".repeat(20)}.yaml`, kind: "manifest", findings: [{ level, title: "T", text: "x".repeat(2500) }] })
+  const results = [...Array.from({ length: 499 }, (_, i) => big(i, "info")), big(499, "high")]
+  const s = summary(results, { error: 0, high: 1, warn: 0, info: 499 }, "high", 1, [])
+  assert.ok(Buffer.byteLength(s.text) < 1024 * 1024)
+  assert.ok(s.text.indexOf("f0499") < s.text.indexOf("f0000"), "the high file comes first")
+  assert.ok(s.omitted > 0)
+  assert.match(s.text, new RegExp(`The findings for ${s.omitted} files are left out of this summary, which has a size limit: k8s.* and \\d+ more\\. Check those files in smaller parts\\.`))
 })
 
 test("helm values files a kustomization names are left out with it", () => {

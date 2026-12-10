@@ -11935,8 +11935,9 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
 `);
   if (notes.length) add("\n");
   const omitted = [];
-  for (const { file, kind, findings, skipped } of results) {
-    if (skipped || !findings.length) continue;
+  const worst = (r) => Math.min(...r.findings.map((f) => LEVELS.indexOf(f.level)));
+  const ordered = results.filter((r) => !r.skipped && r.findings.length).map((r) => [worst(r), r]).sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+  for (const { file, kind, findings } of ordered) {
     let block = `### ${clip(escapeMarkdown(file))} (${kind})
 
 `;
@@ -11972,8 +11973,17 @@ Checked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "
     if (fits("\n")) add("\n");
   }
   if (omitted.length) {
-    const list2 = omitted.map((f) => clip(escapeMarkdown(f))).join(", ");
-    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list2.length <= 2e3 ? `: ${list2}` : ""}. Check those files in smaller parts.
+    const names = [];
+    let length = 0;
+    for (const f of omitted) {
+      const n = clip(escapeMarkdown(f));
+      if (length + n.length > 2e3) break;
+      names.push(n);
+      length += n.length + 2;
+    }
+    const rest = omitted.length - names.length;
+    const list2 = names.length ? `: ${names.join(", ")}${rest ? ` and ${rest} more` : ""}` : "";
+    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list2}. Check those files in smaller parts.
 `);
   }
   if (unnamed) add(`- ${plural(unnamed, "file", "files")} that a chart or a kustomization left out ${unnamed === 1 ? "isn't" : "aren't"} named in this summary, which has no room for them.

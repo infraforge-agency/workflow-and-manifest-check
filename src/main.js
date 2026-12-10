@@ -210,10 +210,12 @@ export function summary(results, counts, failOn, failing, notes = []) {
   add(`## Workflow and manifest check\n\nChecked ${plural(files, "file", "files")}: ${parts.length ? parts.join(", ") : "nothing found"}. ${verdict}\n\n`)
   for (const n of notes) add(`- ${clip(escapeMarkdown(n))}\n`)
   if (notes.length) add("\n")
-  // the findings first: a file whose findings don't fit is counted, and the files after it still get theirs
+  // the findings first, the files with the most serious findings ahead of the rest, so they are the last to be cut:
+  // a file whose findings don't fit is named at the end, and the files after it still get theirs
   const omitted = []
-  for (const { file, kind, findings, skipped } of results) {
-    if (skipped || !findings.length) continue
+  const worst = (r) => Math.min(...r.findings.map((f) => LEVELS.indexOf(f.level)))
+  const ordered = results.filter((r) => !r.skipped && r.findings.length).map((r) => [worst(r), r]).sort((a, b) => a[0] - b[0]).map(([, r]) => r)
+  for (const { file, kind, findings } of ordered) {
     let block = `### ${clip(escapeMarkdown(file))} (${kind})\n\n`
     for (const f of findings) {
       const at = [place(f) ? clip(escapeMarkdown(place(f))) : null, f.line ? `line ${f.line}` : null].filter(Boolean).join(", ")
@@ -244,8 +246,18 @@ export function summary(results, counts, failOn, failing, notes = []) {
   }
   // what didn't fit, said last and always
   if (omitted.length) {
-    const list = omitted.map((f) => clip(escapeMarkdown(f))).join(", ")
-    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list.length <= 2000 ? `: ${list}` : ""}. Check those files in smaller parts.\n`)
+    // as many names as fit in 2,000 characters, then a count of the rest
+    const names = []
+    let length = 0
+    for (const f of omitted) {
+      const n = clip(escapeMarkdown(f))
+      if (length + n.length > 2000) break
+      names.push(n)
+      length += n.length + 2
+    }
+    const rest = omitted.length - names.length
+    const list = names.length ? `: ${names.join(", ")}${rest ? ` and ${rest} more` : ""}` : ""
+    add(`- The findings for ${plural(omitted.length, "file are", "files are")} left out of this summary, which has a size limit${list}. Check those files in smaller parts.\n`)
   }
   if (unnamed) add(`- ${plural(unnamed, "file", "files")} that a chart or a kustomization left out ${unnamed === 1 ? "isn't" : "aren't"} named in this summary, which has no room for them.\n`)
   return { text: out, omitted: omitted.length, unnamed }
