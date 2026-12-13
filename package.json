@@ -1,6 +1,6 @@
 {
   "name": "workflow-and-manifest-check",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "A GitHub Action that checks GitHub Actions workflows and Kubernetes manifests for security and correctness problems, without sending anything anywhere.",
   "license": "Apache-2.0",

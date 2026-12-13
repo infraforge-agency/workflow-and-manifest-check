@@ -1,5 +1,5 @@
 name: InfraForge Workflow and Manifest Check
-description: Checks GitHub Actions workflows and Kubernetes manifests for security and correctness problems on every pull request, without sending anything anywhere.
+description: Checks GitHub Actions workflows and Kubernetes manifests for security and correctness problems on every pull request.
 author: InfraForge
 branding:
   icon: shield
